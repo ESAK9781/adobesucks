@@ -752,7 +752,6 @@ fn render_field(
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
     let r = geom.rect(field.rect);
-    let scale = geom.scale();
     let tool = state.tool;
     let placing = is_placement_tool(tool);
     let selected = tab.selected_field_name.as_deref() == Some(field.name.as_str());
@@ -797,25 +796,15 @@ fn render_field(
                 .border_color(cobalt)
                 .hover(|s| s.bg(hexa(0x3B82F633)))
                 .cursor_pointer()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .overflow_hidden()
+                // The badge hangs off the top-right corner so it never collides with any
+                // placeholder text ("Sign here", "X ____") printed inside the PDF's own box.
                 .child(
                     div()
-                        .text_size(px((12.0 * scale).clamp(9.0, 18.0)))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(cobalt)
-                        .whitespace_nowrap()
-                        .child("✍ Click to Sign"),
-                )
-                .child(
-                    div()
-                        .text_size(px((9.0 * scale).clamp(7.0, 12.0)))
-                        .text_color(hex(0x1E40AF))
-                        .whitespace_nowrap()
-                        .child(field.name.clone()),
+                        .absolute()
+                        .top(px(-9.0))
+                        .right(px(-4.0))
+                        .shadow_sm()
+                        .child(pill("✍ Click to Sign", cobalt, hex(0xFFFFFF))),
                 );
             // Signature fields stay clickable with SignPlace: targeting a real field beats free placement.
             if !placing || tool == ToolMode::SignPlace {
@@ -889,8 +878,10 @@ fn render_field(
                 .text_size(px(fs))
                 .text_color(hex(0x111317));
             if editing {
+                // Opaque paper fill so the live buffer fully covers the PDF's rendered value.
                 el = el
-                    .bg(hexa(0xFFFFFFE6))
+                    .bg(hex(0xFFFFFF))
+                    .text_color(hex(0x0F172A))
                     .border_2()
                     .border_color(cobalt)
                     .rounded(px(2.0))
@@ -924,21 +915,35 @@ fn render_field(
             }
         }
         FormFieldKind::Dropdown | FormFieldKind::ListBox => {
-            let fs = (r.3 * 0.6).clamp(8.0, 14.0);
-            let current = field.value.clone().unwrap_or_default();
+            // The PDF already renders the field's value: draw only a transparent hit-area with a
+            // border and a small caret badge, never the value text itself (avoids double text).
+            let caret_size = (r.3 * 0.55).clamp(7.0, 11.0);
             el = el
-                .flex()
-                .items_center()
-                .justify_between()
-                .px(px(3.0))
-                .overflow_hidden()
+                .rounded(px(2.0))
                 .border_1()
                 .border_color(if selected || form_edit { cobalt } else { hexa(0x3B82F666) })
                 .bg(if form_edit { hexa(0x3B82F61A) } else { hexa(0x00000000) })
-                .text_size(px(fs))
-                .text_color(hex(0x111317))
-                .child(div().whitespace_nowrap().child(current))
-                .child(div().text_color(cobalt).child("▾"));
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right(px(2.0))
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .px(px(3.0))
+                                .rounded(px(6.0))
+                                .bg(hex(0xFFFFFF))
+                                .border_1()
+                                .border_color(hexa(0x3B82F666))
+                                .text_size(px(caret_size))
+                                .line_height(px(caret_size + 2.0))
+                                .text_color(cobalt)
+                                .child("▾"),
+                        ),
+                );
             if !field.is_readonly {
                 el = el.hover(|s| s.bg(hexa(0x3B82F626)));
                 if !placing {

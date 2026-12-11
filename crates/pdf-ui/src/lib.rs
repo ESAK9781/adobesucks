@@ -10,8 +10,8 @@ pub mod theme;
 pub mod toolbar;
 
 use crate::state::{
-    ActionDispatcher, DocumentTab, InspectorTab, ModalKind, ReadingMode, SidebarTab, ToastKind,
-    ToolMode, UiAction, ViewMode, WorkspaceState,
+    ActionDispatcher, DocumentTab, ModalKind, ToastKind, ToolMode, UiAction, ViewMode,
+    WorkspaceState,
 };
 use crate::theme::Theme;
 use gpui::prelude::*;
@@ -366,6 +366,8 @@ impl UnbindPdfApp {
     // Action handling
     // -----------------------------------------------------------------------
 
+    // `window` is threaded through for re-dispatch and future window-scoped actions.
+    #[allow(clippy::only_used_in_recursion)]
     pub fn handle_action(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         log::debug!("action: {action:?}");
         match action {
@@ -1181,24 +1183,57 @@ impl UnbindPdfApp {
                     f.palette_query.pop();
                     f.palette_selected = 0;
                 }
-                "up" => f.palette_selected = f.palette_selected.saturating_sub(1),
+                "up" => {
+                    let n = palette::filter_commands(&f.palette_query).len();
+                    f.palette_selected = f.palette_selected.min(n.saturating_sub(1)).saturating_sub(1);
+                }
                 "down" => {
-                    let n = command_palette_entries(&self.state).len();
-                    let f = &mut self.state.modal_form;
+                    let n = palette::filter_commands(&f.palette_query).len();
                     f.palette_selected = (f.palette_selected + 1).min(n.saturating_sub(1));
                 }
                 "enter" => {
-                    let entries = command_palette_entries(&self.state);
-                    let sel = self.state.modal_form.palette_selected;
-                    if let Some(entry) = entries.into_iter().nth(sel) {
-                        self.state.active_modal = ModalKind::None;
-                        dispatch(self, entry.action);
+                    let matches = palette::filter_commands(&f.palette_query);
+                    // Same clamping as `palette::render_command_palette`, so Enter always runs
+                    // exactly the highlighted row.
+                    let sel = f.palette_selected.min(matches.len().saturating_sub(1));
+                    if let Some(item) = matches.get(sel) {
+                        let action = palette::action_for_command(item.id, &self.state);
+                        dispatch(self, UiAction::CloseModal);
+                        dispatch(self, action);
                     }
                 }
                 _ => {
                     if let Some(c) = typed {
                         f.palette_query.push_str(&c);
                         f.palette_selected = 0;
+                    }
+                }
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+
+        // Simple text-entry modals: type to edit the field, Enter submits.
+        if let Some(submit) = match self.state.active_modal {
+            ModalKind::Watermark => Some(UiAction::ExecuteWatermark),
+            ModalKind::SplitPages => Some(UiAction::ExecuteSplit),
+            ModalKind::BatesNumbering => Some(UiAction::ExecuteBates),
+            _ => None,
+        } {
+            let field = match self.state.active_modal {
+                ModalKind::Watermark => &mut self.state.modal_form.watermark_text,
+                ModalKind::SplitPages => &mut self.state.modal_form.split_ranges,
+                _ => &mut self.state.modal_form.bates_prefix,
+            };
+            match key {
+                "backspace" => {
+                    field.pop();
+                }
+                "enter" => dispatch(self, submit),
+                _ => {
+                    if let Some(c) = typed {
+                        field.push_str(&c);
                     }
                 }
             }
@@ -1389,115 +1424,6 @@ impl Render for UnbindPdfApp {
 }
 
 // ---------------------------------------------------------------------------
-// Command palette entries (shared by keyboard routing and the palette view)
-// ---------------------------------------------------------------------------
-
-/// A single command palette entry.
-#[derive(Debug, Clone)]
-pub struct PaletteEntry {
-    pub label: &'static str,
-    pub shortcut: Option<&'static str>,
-    pub action: UiAction,
-    pub needs_document: bool,
-}
-
-fn all_palette_entries() -> Vec<PaletteEntry> {
-    let e = |label, shortcut, action, needs_document| PaletteEntry { label, shortcut, action, needs_document };
-    vec![
-        e("Open PDF…", Some("⌘O"), UiAction::OpenFileDialog, false),
-        e("Save", Some("⌘S"), UiAction::SaveDocument, true),
-        e("Save As…", Some("⇧⌘S"), UiAction::SaveDocumentAs, true),
-        e("Strip All Locks & Restrictions", None, UiAction::StripAllLocks, true),
-        e("Nuke: Rebuild as Clean PDF…", None, UiAction::OpenModal(ModalKind::NukeConfirm), true),
-        e("Convert XFA to Standard PDF", None, UiAction::ExecuteXfaConvert, true),
-        e("Flatten Portfolio", None, UiAction::ExecuteFlattenPortfolio, true),
-        e("Merge PDFs…", None, UiAction::OpenModal(ModalKind::MergeQueue), false),
-        e("Split Pages…", None, UiAction::OpenModal(ModalKind::SplitPages), true),
-        e("Add Watermark…", None, UiAction::OpenModal(ModalKind::Watermark), true),
-        e("Bates Numbering…", None, UiAction::OpenModal(ModalKind::BatesNumbering), true),
-        e("Apply Redactions", None, UiAction::ExecuteApplyRedactions, true),
-        e(
-            "Sign Document…",
-            Some("S"),
-            UiAction::OpenModal(ModalKind::SignDocument {
-                target_field: None,
-                target_page: 0,
-                target_rect: PdfRect::new(360.0, 60.0, 560.0, 120.0),
-            }),
-            true,
-        ),
-        e("Refresh Signing Certificates", None, UiAction::RefreshCertificates, false),
-        e("Find in Document", Some("⌘F"), UiAction::ToggleSearchBar, true),
-        e("Rotate Page Clockwise", Some("]"), UiAction::RotateCurrentPage(90), true),
-        e("Rotate Page Counter-Clockwise", Some("["), UiAction::RotateCurrentPage(-90), true),
-        e("Zoom In", Some("⌘="), UiAction::ZoomIn, true),
-        e("Zoom Out", Some("⌘-"), UiAction::ZoomOut, true),
-        e("Actual Size", Some("⌘0"), UiAction::ZoomReset, true),
-        e("Fit Width", None, UiAction::ZoomFitWidth, true),
-        e("Fit Page", None, UiAction::ZoomFitPage, true),
-        e("Continuous Scroll", None, UiAction::SetViewMode(ViewMode::Continuous), true),
-        e("Single Page", None, UiAction::SetViewMode(ViewMode::SinglePage), true),
-        e("Two-Page Spread", None, UiAction::SetViewMode(ViewMode::FacingTwoUp), true),
-        e("Reading Mode: Normal", None, UiAction::SetReadingMode(ReadingMode::Normal), false),
-        e("Reading Mode: Sepia", None, UiAction::SetReadingMode(ReadingMode::Sepia), false),
-        e("Reading Mode: Night", None, UiAction::SetReadingMode(ReadingMode::NightInvert), false),
-        e("Toggle Light/Dark Theme", None, UiAction::ToggleTheme, false),
-        e("Toggle Sidebar", Some("⌘B"), UiAction::ToggleLeftSidebar, false),
-        e("Toggle Inspector", Some("⇧⌘I"), UiAction::ToggleRightInspector, false),
-        e("Show Thumbnails", None, UiAction::SetSidebarTab(SidebarTab::Thumbnails), false),
-        e("Show Outline", None, UiAction::SetSidebarTab(SidebarTab::Outline), false),
-        e("Show Attachments", None, UiAction::SetSidebarTab(SidebarTab::Attachments), false),
-        e("Show Security & Signatures", None, UiAction::SetSidebarTab(SidebarTab::SecurityAndSignatures), false),
-        e("Inspect Form Fields", None, UiAction::SetInspectorTab(InspectorTab::FormFields), false),
-        e("Edit Metadata", None, UiAction::SetInspectorTab(InspectorTab::Metadata), false),
-        e("Undo", Some("⌘Z"), UiAction::Undo, true),
-        e("Redo", Some("⇧⌘Z"), UiAction::Redo, true),
-        e("Keyboard Shortcuts", Some("?"), UiAction::OpenModal(ModalKind::ShortcutsHelp), false),
-        e("Demo: Fillable Form", None, UiAction::NewSampleDocument("form".into()), false),
-        e("Demo: Locked PDF", None, UiAction::NewSampleDocument("locked".into()), false),
-        e("Demo: XFA Form", None, UiAction::NewSampleDocument("xfa".into()), false),
-        e("Demo: Portfolio", None, UiAction::NewSampleDocument("portfolio".into()), false),
-        e("Demo: Simple Document", None, UiAction::NewSampleDocument("simple".into()), false),
-    ]
-}
-
-/// Command palette entries matching `state.modal_form.palette_query` (fuzzy subsequence match),
-/// in display order. `palette_selected` indexes into this list.
-pub fn command_palette_entries(state: &WorkspaceState) -> Vec<PaletteEntry> {
-    let has_doc = state.current_tab().is_some();
-    let query = state.modal_form.palette_query.trim().to_lowercase();
-    let mut scored: Vec<(i32, PaletteEntry)> = all_palette_entries()
-        .into_iter()
-        .filter(|e| has_doc || !e.needs_document)
-        .filter_map(|e| fuzzy_score(&query, &e.label.to_lowercase()).map(|s| (s, e)))
-        .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
-    scored.into_iter().map(|(_, e)| e).collect()
-}
-
-/// Subsequence fuzzy match; higher is better. `None` if `query` isn't a subsequence.
-fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
-    if query.is_empty() {
-        return Some(0);
-    }
-    if let Some(pos) = text.find(query) {
-        return Some(1000 - pos as i32);
-    }
-    let mut score = 0;
-    let mut last: Option<usize> = None;
-    let mut chars = text.char_indices();
-    for qc in query.chars() {
-        let (i, _) = chars.by_ref().find(|(_, c)| *c == qc)?;
-        score += match last {
-            Some(l) if i == l + 1 => 5,
-            _ => 1,
-        };
-        last = Some(i);
-    }
-    Some(score)
-}
-
-// ---------------------------------------------------------------------------
 // Free helpers
 // ---------------------------------------------------------------------------
 
@@ -1590,24 +1516,6 @@ mod tests {
         assert!(parse_page_ranges("3-2", 5).is_err());
         assert!(parse_page_ranges("1-9", 5).is_err());
         assert!(parse_page_ranges("", 5).is_err());
-    }
-
-    #[test]
-    fn palette_filters_and_ranks() {
-        let mut state = WorkspaceState::default();
-        // Without a document, document-only commands are hidden.
-        assert!(command_palette_entries(&state).iter().all(|e| !e.needs_document));
-        state.modal_form.palette_query = "theme".into();
-        let entries = command_palette_entries(&state);
-        assert_eq!(entries[0].label, "Toggle Light/Dark Theme");
-        state.modal_form.palette_query = "zzzzqq".into();
-        assert!(command_palette_entries(&state).is_empty());
-    }
-
-    #[test]
-    fn fuzzy_prefers_contiguous() {
-        assert!(fuzzy_score("open", "open pdf…").unwrap() > fuzzy_score("opn", "open pdf…").unwrap());
-        assert!(fuzzy_score("xyz", "open").is_none());
     }
 
     #[test]
