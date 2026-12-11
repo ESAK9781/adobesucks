@@ -29,8 +29,8 @@ fn next_view_mode(mode: ViewMode) -> ViewMode {
 
 fn view_mode_label(mode: ViewMode) -> &'static str {
     match mode {
-        ViewMode::Continuous => "Continuous",
-        ViewMode::SinglePage => "Single",
+        ViewMode::Continuous => "Scroll",
+        ViewMode::SinglePage => "Page",
         ViewMode::FacingTwoUp => "2-Up",
     }
 }
@@ -45,10 +45,88 @@ fn next_reading_mode(mode: ReadingMode) -> ReadingMode {
 
 fn reading_mode_label(mode: ReadingMode) -> &'static str {
     match mode {
-        ReadingMode::Normal => "Normal",
+        ReadingMode::Normal => "Day",
         ReadingMode::Sepia => "Sepia",
         ReadingMode::NightInvert => "Night",
     }
+}
+
+fn compact_tool_label(tool: ToolMode) -> &'static str {
+    match tool {
+        ToolMode::Select => "Select",
+        ToolMode::Hand => "Hand",
+        ToolMode::Highlight => "Hi",
+        ToolMode::TextBox => "Text",
+        ToolMode::StickyNote => "Note",
+        ToolMode::Redact => "Redact",
+        ToolMode::SignPlace => "Sign",
+        ToolMode::FormEdit => "Form",
+        _ => tool.label(),
+    }
+}
+
+fn compact_pill(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<String>,
+    active: bool,
+    bg: Hsla,
+    hover_bg: Hsla,
+    border: Hsla,
+    text: Hsla,
+    action: UiAction,
+    dispatch: ActionDispatcher,
+) -> AnyElement {
+    let label_str = label.into();
+    div()
+        .id(id)
+        .px_1p5()
+        .py(px(3.))
+        .rounded(px(5.))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_xs()
+        .whitespace_nowrap()
+        .font_weight(if active {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .text_color(text)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .on_click(move |_ev, window, cx| {
+            dispatch(action.clone(), window, cx);
+        })
+        .child(label_str)
+        .into_any_element()
+}
+
+fn stepper_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<String>,
+    hover_bg: Hsla,
+    text: Hsla,
+    action: UiAction,
+    dispatch: ActionDispatcher,
+) -> AnyElement {
+    let label_str = label.into();
+    div()
+        .id(id)
+        .px_1()
+        .py(px(2.))
+        .rounded(px(4.))
+        .text_xs()
+        .whitespace_nowrap()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(text)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .on_click(move |_ev, window, cx| {
+            dispatch(action.clone(), window, cx);
+        })
+        .child(label_str)
+        .into_any_element()
 }
 
 fn pill_button(
@@ -337,16 +415,20 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         .map(|t| !t.redo_stack.is_empty())
         .unwrap_or(false);
     let is_dirty = active_tab.map(|t| t.doc.dirty).unwrap_or(false);
+    let is_locked = active_tab
+        .map(|t| t.security.has_any_restrictions())
+        .unwrap_or(false);
 
-    // Left cluster: Sidebar toggle, Open, Save (⌘S), Undo/Redo
+    // Left cluster: Sidebar toggle, Open, Save, Undo/Redo
     let left_cluster = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.))
-        .child(pill_button(
+        .flex_shrink_0()
+        .gap_1()
+        .child(compact_pill(
             "tb-sidebar-toggle",
-            "Rail",
+            "◧",
             state.left_sidebar_open,
             if state.left_sidebar_open {
                 theme.accent_soft
@@ -367,7 +449,7 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             UiAction::ToggleLeftSidebar,
             dispatch.clone(),
         ))
-        .child(pill_button(
+        .child(compact_pill(
             "tb-open",
             "Open",
             false,
@@ -378,9 +460,9 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             UiAction::OpenFileDialog,
             dispatch.clone(),
         ))
-        .child(pill_button(
+        .child(compact_pill(
             "tb-save",
-            "Save ⌘S",
+            "Save",
             is_dirty,
             if is_dirty {
                 theme.accent_soft
@@ -401,9 +483,9 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             UiAction::SaveDocument,
             dispatch.clone(),
         ))
-        .child(pill_button(
+        .child(compact_pill(
             "tb-undo",
-            "Undo",
+            "↶",
             false,
             theme.bg_surface_elevated,
             theme.bg_hover,
@@ -416,9 +498,9 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             UiAction::Undo,
             dispatch.clone(),
         ))
-        .child(pill_button(
+        .child(compact_pill(
             "tb-redo",
-            "Redo",
+            "↷",
             false,
             theme.bg_surface_elevated,
             theme.bg_hover,
@@ -432,15 +514,16 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             dispatch.clone(),
         ));
 
-    // Center Tool Strip: Select (V), Hand (P), Highlight (H), Text (T), Note (N), Redact (R), Sign (S), Forms (F)
+    // Center Tool Strip: Select (V), Hand (P), Hi (H), Text (T), Note (N), Redact (R), Sign (S), Form (F)
     let mut tool_strip = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(3.))
-        .px(px(4.))
-        .py(px(3.))
-        .rounded(px(8.))
+        .flex_shrink_0()
+        .gap_0p5()
+        .px_1()
+        .py(px(2.))
+        .rounded(px(7.))
         .bg(theme.bg_app)
         .border_1()
         .border_color(theme.border_subtle);
@@ -454,9 +537,9 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(4.))
-                .px(px(7.))
-                .py(px(3.))
+                .gap_0p5()
+                .px_1p5()
+                .py(px(2.))
                 .rounded(px(5.))
                 .bg(if is_active {
                     theme.accent_soft
@@ -470,6 +553,7 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
                     theme.bg_app
                 })
                 .text_xs()
+                .whitespace_nowrap()
                 .font_weight(if is_active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -491,10 +575,10 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
                 .on_click(move |_ev, window, cx| {
                     tool_dispatch(UiAction::SetTool(tool), window, cx);
                 })
-                .child(tool.label())
+                .child(compact_tool_label(tool))
                 .child(
                     div()
-                        .px(px(4.))
+                        .px(px(3.))
                         .py(px(0.5))
                         .rounded(px(3.))
                         .bg(if is_active {
@@ -536,45 +620,41 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.))
+        .flex_shrink_0()
+        .gap_1()
         .child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(2.))
-                .px(px(4.))
-                .py(px(2.))
-                .rounded(px(6.))
+                .gap_0p5()
+                .px_0p5()
+                .py(px(1.))
+                .rounded(px(5.))
                 .bg(theme.bg_surface_elevated)
                 .border_1()
                 .border_color(theme.border_subtle)
-                .child(pill_button(
+                .child(stepper_button(
                     "tb-prev-page",
                     "<",
-                    false,
-                    theme.bg_surface_elevated,
                     theme.bg_hover,
-                    theme.bg_surface_elevated,
                     theme.text_secondary,
                     UiAction::PrevPage,
                     dispatch.clone(),
                 ))
                 .child(
                     div()
-                        .px(px(4.))
+                        .px(px(2.))
                         .text_xs()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
-                        .child(format!("{current_page_num} / {page_count}")),
+                        .child(format!("{current_page_num}/{page_count}")),
                 )
-                .child(pill_button(
+                .child(stepper_button(
                     "tb-next-page",
                     ">",
-                    false,
-                    theme.bg_surface_elevated,
                     theme.bg_hover,
-                    theme.bg_surface_elevated,
                     theme.text_secondary,
                     UiAction::NextPage,
                     dispatch.clone(),
@@ -585,48 +665,39 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(2.))
-                .px(px(4.))
-                .py(px(2.))
-                .rounded(px(6.))
+                .gap_0p5()
+                .px_0p5()
+                .py(px(1.))
+                .rounded(px(5.))
                 .bg(theme.bg_surface_elevated)
                 .border_1()
                 .border_color(theme.border_subtle)
-                .child(pill_button(
+                .child(stepper_button(
                     "tb-zoom-out",
                     "-",
-                    false,
-                    theme.bg_surface_elevated,
                     theme.bg_hover,
-                    theme.bg_surface_elevated,
                     theme.text_secondary,
                     UiAction::ZoomOut,
                     dispatch.clone(),
                 ))
-                .child(pill_button(
+                .child(stepper_button(
                     "tb-zoom-reset",
                     format!("{zoom_pct}%"),
-                    false,
-                    theme.bg_surface_elevated,
                     theme.bg_hover,
-                    theme.bg_surface_elevated,
                     theme.text_primary,
                     UiAction::ZoomReset,
                     dispatch.clone(),
                 ))
-                .child(pill_button(
+                .child(stepper_button(
                     "tb-zoom-in",
                     "+",
-                    false,
-                    theme.bg_surface_elevated,
                     theme.bg_hover,
-                    theme.bg_surface_elevated,
                     theme.text_secondary,
                     UiAction::ZoomIn,
                     dispatch.clone(),
                 )),
         )
-        .child(pill_button(
+        .child(compact_pill(
             "tb-zoom-fit",
             "Fit",
             false,
@@ -637,7 +708,7 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             UiAction::ZoomFitWidth,
             dispatch.clone(),
         ))
-        .child(pill_button(
+        .child(compact_pill(
             "tb-view-mode",
             view_mode_label(view_mode),
             false,
@@ -648,7 +719,7 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             UiAction::SetViewMode(next_view_mode(view_mode)),
             dispatch.clone(),
         ))
-        .child(pill_button(
+        .child(compact_pill(
             "tb-reading-mode",
             reading_mode_label(state.reading_mode),
             state.reading_mode != ReadingMode::Normal,
@@ -671,9 +742,9 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             UiAction::SetReadingMode(next_reading_mode(state.reading_mode)),
             dispatch.clone(),
         ))
-        .child(pill_button(
+        .child(compact_pill(
             "tb-find-toggle",
-            "Find ⌘F",
+            "⌘F",
             state.modal_form.search_bar_open,
             if state.modal_form.search_bar_open {
                 theme.accent_soft
@@ -697,34 +768,57 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
 
     // Far-right Power Actions: Unlock, Nuke (crimson), Merge, Sign, Inspector toggle
     let sign_page = active_tab.map(|t| t.current_page).unwrap_or(0);
+    let nuke_dispatch = dispatch.clone();
     let power_cluster = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.))
-        .child(pill_button(
+        .flex_shrink_0()
+        .gap_1()
+        .child(compact_pill(
             "tb-power-unlock",
             "Unlock",
-            false,
-            theme.bg_surface_elevated,
+            is_locked,
+            if is_locked {
+                theme.warning_soft
+            } else {
+                theme.bg_surface_elevated
+            },
             theme.bg_hover,
-            theme.border,
-            theme.text_primary,
+            if is_locked {
+                theme.warning
+            } else {
+                theme.border
+            },
+            if is_locked {
+                theme.warning
+            } else {
+                theme.text_primary
+            },
             UiAction::StripAllLocks,
             dispatch.clone(),
         ))
-        .child(pill_button(
-            "tb-power-nuke",
-            "Nuke",
-            true,
-            theme.danger_soft,
-            theme.danger,
-            theme.danger,
-            theme.danger,
-            UiAction::OpenModal(ModalKind::NukeConfirm),
-            dispatch.clone(),
-        ))
-        .child(pill_button(
+        .child(
+            div()
+                .id("tb-power-nuke")
+                .px_1p5()
+                .py(px(3.))
+                .rounded(px(5.))
+                .bg(theme.danger_soft)
+                .border_1()
+                .border_color(theme.danger)
+                .text_xs()
+                .whitespace_nowrap()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.danger)
+                .cursor_pointer()
+                .hover(move |s| s.bg(theme.danger).text_color(theme.bg_surface))
+                .on_click(move |_ev, window, cx| {
+                    nuke_dispatch(UiAction::OpenModal(ModalKind::NukeConfirm), window, cx);
+                })
+                .child("Nuke"),
+        )
+        .child(compact_pill(
             "tb-power-merge",
             "Merge",
             false,
@@ -735,14 +829,14 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             UiAction::OpenModal(ModalKind::MergeQueue),
             dispatch.clone(),
         ))
-        .child(pill_button(
+        .child(compact_pill(
             "tb-power-sign",
             "Sign",
-            false,
-            theme.success_soft,
+            true,
+            theme.accent_soft,
             theme.bg_hover,
-            theme.success,
-            theme.success,
+            theme.accent,
+            theme.accent,
             UiAction::OpenModal(ModalKind::SignDocument {
                 target_field: None,
                 target_page: sign_page,
@@ -750,9 +844,9 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             }),
             dispatch.clone(),
         ))
-        .child(pill_button(
+        .child(compact_pill(
             "tb-inspector-toggle",
-            "Inspect",
+            "◨",
             state.right_inspector_open,
             if state.right_inspector_open {
                 theme.accent_soft
@@ -775,9 +869,9 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         ));
 
     let row2 = div()
-        .h(px(42.))
+        .h(px(38.))
         .w_full()
-        .px(px(8.))
+        .px_2()
         .bg(theme.bg_surface)
         .border_b_1()
         .border_color(theme.border)
@@ -785,7 +879,8 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(8.))
+        .gap_1()
+        .overflow_hidden()
         .child(left_cluster)
         .child(tool_strip)
         .child(nav_zoom_cluster)
