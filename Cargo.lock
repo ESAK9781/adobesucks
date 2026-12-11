@@ -2987,8 +2987,6 @@ dependencies = [
 name = "pdf-engine"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "base64 0.22.1",
  "chrono",
  "flate2",
  "hayro",
@@ -2998,7 +2996,6 @@ dependencies = [
  "pdf-writer",
  "roxmltree",
  "serde",
- "serde_json",
  "thiserror",
  "uuid",
 ]
@@ -3007,7 +3004,6 @@ dependencies = [
 name = "pdf-sign"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "base64 0.22.1",
  "chrono",
  "cryptoki",
@@ -3022,7 +3018,6 @@ dependencies = [
  "rcgen",
  "rsa",
  "serde",
- "serde_json",
  "sha2 0.10.9",
  "signature",
  "spki 0.7.3",
