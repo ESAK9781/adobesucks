@@ -11,6 +11,9 @@ serde_json.workspace = true
 chrono.workspace = true
 image.workspace = true
 gpui.workspace = true
+# GPUI 0.3 ships platform backends in a separate crate; needed to construct an `Application`.
+# `font-kit` is required for any text to render; `runtime_shaders` avoids needing the Xcode `metal` CLI.
+gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
 rfd.workspace = true
 log.workspace = true
 uuid.workspace = true
@@ -20,5 +23,6 @@ pdf-sign.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSRunningApplication", "NSResponder", "NSView"] }
-objc2-core-graphics = { version = "0.3", features = ["CGWindow", "CGImage", "CGGeometry"] }
+objc2-core-graphics = { version = "0.3", features = ["CGWindow", "CGImage", "CGGeometry", "CGDataProvider"] }
+objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "CFData"] }
 objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSGeometry"] }
