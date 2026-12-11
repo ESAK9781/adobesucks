@@ -1,0 +1,20 @@
+[package]
+name = "unbindpdf"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "unbindpdf"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+env_logger.workspace = true
+image.workspace = true
+pdf-engine.workspace = true
+pdf-sign.workspace = true
+pdf-ui.workspace = true

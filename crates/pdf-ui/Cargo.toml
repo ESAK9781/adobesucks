@@ -1,0 +1,24 @@
+[package]
+name = "pdf-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+image.workspace = true
+gpui.workspace = true
+rfd.workspace = true
+log.workspace = true
+uuid.workspace = true
+pdf-engine.workspace = true
+pdf-sign.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSRunningApplication", "NSResponder", "NSView"] }
+objc2-core-graphics = { version = "0.3", features = ["CGWindow", "CGImage", "CGGeometry"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSGeometry"] }
