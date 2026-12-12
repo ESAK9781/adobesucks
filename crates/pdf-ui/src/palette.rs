@@ -1,9 +1,10 @@
+use crate::brand::{APP_NAME, logo_image};
 use crate::state::{
     ActionDispatcher, ModalKind, ReadingMode, ToastKind, UiAction, ViewMode, WorkspaceState,
 };
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div, img, px,
 };
 use pdf_engine::PdfRect;
 
@@ -17,7 +18,7 @@ pub struct CommandItem {
     pub keywords: &'static str,
 }
 
-/// Complete registry of UnbindPDF commands available in the Command Palette.
+/// Complete registry of fuckadobe commands available in the Command Palette.
 pub static COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: "file.open",
@@ -425,19 +426,19 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
         .id("palette-command-list")
         .flex()
         .flex_col()
-        .max_h(px(380.))
+        .max_h(px(372.))
         .overflow_y_scroll()
-        .py(px(6.));
+        .py(px(4.));
 
     if matches.is_empty() {
         list = list.child(
             div()
                 .px(px(16.))
-                .py(px(24.))
+                .py(px(28.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_sm()
+                .text_xs()
                 .text_color(theme.text_muted)
                 .child(format!("No commands matching \"{query}\"")),
         );
@@ -449,30 +450,32 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
 
             let mut row = div()
                 .id(("palette-row", idx))
+                .relative()
                 .mx(px(6.))
-                .px(px(10.))
-                .py(px(8.))
-                .rounded(px(7.))
+                .px_3()
+                .py_1p5()
+                .rounded(px(6.))
                 .bg(if is_selected {
-                    theme.accent_soft
+                    theme.brand_soft
                 } else {
                     theme.bg_surface_elevated
                 })
-                .border_1()
+                .border_b_1()
                 .border_color(if is_selected {
-                    theme.accent
+                    theme.brand_soft
                 } else {
-                    theme.bg_surface_elevated
+                    theme.border_subtle
                 })
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .gap(px(10.))
+                .overflow_hidden()
                 .cursor_pointer()
                 .hover(move |s| {
                     s.bg(if is_selected {
-                        theme.accent_soft
+                        theme.brand_soft
                     } else {
                         theme.bg_hover
                     })
@@ -481,52 +484,74 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                     cx.stop_propagation();
                     row_dispatch(UiAction::CloseModal, window, cx);
                     row_dispatch(action.clone(), window, cx);
-                })
-                .child(
+                });
+
+            if is_selected {
+                row = row.child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(4.))
-                                .bg(theme.badge_bg)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_secondary)
-                                .child(cmd.category),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(if is_selected {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::MEDIUM
-                                })
-                                .text_color(if is_selected {
-                                    theme.text_primary
-                                } else {
-                                    theme.text_secondary
-                                })
-                                .child(cmd.title),
-                        ),
+                        .absolute()
+                        .left_0()
+                        .top(px(3.))
+                        .bottom(px(3.))
+                        .w(px(2.))
+                        .rounded(px(1.))
+                        .bg(theme.brand),
                 );
+            }
+
+            row = row.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .px(px(5.))
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .bg(if is_selected {
+                                theme.brand_soft
+                            } else {
+                                theme.badge_bg
+                            })
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if is_selected {
+                                theme.brand
+                            } else {
+                                theme.text_muted
+                            })
+                            .child(cmd.category),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(if is_selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(if is_selected {
+                                theme.text_primary
+                            } else {
+                                theme.text_secondary
+                            })
+                            .child(cmd.title),
+                    ),
+            );
 
             if !cmd.shortcut.is_empty() {
                 row = row.child(
                     div()
-                        .px(px(6.))
-                        .py(px(2.))
+                        .px(px(5.))
+                        .py(px(1.))
                         .rounded(px(4.))
                         .bg(theme.bg_app)
                         .border_1()
                         .border_color(theme.border)
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_muted)
                         .child(cmd.shortcut),
                 );
@@ -547,7 +572,7 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
         .flex()
         .items_start()
         .justify_center()
-        .pt(px(76.))
+        .pt(px(72.))
         .on_click(move |_ev, window, cx| {
             close_backdrop(UiAction::CloseModal, window, cx);
         })
@@ -555,7 +580,7 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
             div()
                 .id("palette-dialog")
                 .w(px(560.))
-                .rounded(px(12.))
+                .rounded_lg()
                 .bg(theme.bg_surface_elevated)
                 .border_1()
                 .border_color(theme.border)
@@ -569,10 +594,10 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                 // Search header bar
                 .child(
                     div()
-                        .px(px(14.))
-                        .py(px(12.))
+                        .px(px(12.))
+                        .py(px(10.))
                         .border_b_1()
-                        .border_color(theme.border)
+                        .border_color(theme.border_subtle)
                         .bg(theme.bg_surface)
                         .flex()
                         .flex_row()
@@ -587,14 +612,20 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                                 .gap(px(8.))
                                 .flex_1()
                                 .child(
+                                    img(logo_image())
+                                        .w(px(16.))
+                                        .h(px(16.))
+                                        .rounded(px(3.)),
+                                )
+                                .child(
                                     div()
-                                        .px(px(6.))
-                                        .py(px(2.))
+                                        .px(px(5.))
+                                        .py(px(1.))
                                         .rounded(px(4.))
-                                        .bg(theme.accent_soft)
+                                        .bg(theme.brand_soft)
                                         .text_xs()
                                         .font_weight(FontWeight::BOLD)
-                                        .text_color(theme.accent)
+                                        .text_color(theme.brand)
                                         .child("⌘K"),
                                 )
                                 .child(
@@ -623,19 +654,23 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                                     div()
                                         .text_xs()
                                         .text_color(theme.text_muted)
-                                        .child(format!("{} commands", matches.len())),
+                                        .child(format!("{}", matches.len())),
                                 )
                                 .child(
                                     div()
                                         .id("palette-close-esc")
-                                        .px(px(6.))
-                                        .py(px(2.))
+                                        .px(px(5.))
+                                        .py(px(1.))
                                         .rounded(px(4.))
-                                        .bg(theme.badge_bg)
+                                        .bg(theme.bg_app)
+                                        .border_1()
+                                        .border_color(theme.border)
                                         .text_xs()
-                                        .text_color(theme.text_secondary)
+                                        .text_color(theme.text_muted)
                                         .cursor_pointer()
-                                        .hover(move |s| s.bg(theme.bg_hover))
+                                        .hover(move |s| {
+                                            s.bg(theme.bg_hover).text_color(theme.text_primary)
+                                        })
                                         .on_click(move |_ev, window, cx| {
                                             cx.stop_propagation();
                                             close_btn(UiAction::CloseModal, window, cx);
@@ -649,8 +684,8 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                 // Footer hint
                 .child(
                     div()
-                        .px(px(14.))
-                        .py(px(8.))
+                        .px(px(12.))
+                        .py(px(7.))
                         .border_t_1()
                         .border_color(theme.border_subtle)
                         .bg(theme.bg_surface)
@@ -661,7 +696,7 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                         .text_xs()
                         .text_color(theme.text_muted)
                         .child("↑↓ Navigate   ↵ Execute   Esc Close")
-                        .child("UnbindPDF Command Palette"),
+                        .child(format!("{APP_NAME} Command Palette")),
                 ),
         )
         .into_any_element()
@@ -676,43 +711,50 @@ fn shortcut_section(
     let mut section = div()
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .p(px(12.))
-        .rounded(px(8.))
+        .rounded_lg()
         .bg(theme.bg_surface)
         .border_1()
         .border_color(theme.border_subtle)
+        .overflow_hidden()
         .child(
             div()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.accent)
-                .pb(px(4.))
+                .px(px(10.))
+                .py(px(7.))
                 .border_b_1()
                 .border_color(theme.border_subtle)
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.brand)
                 .child(title),
         );
 
-    for &(desc, keycap) in rows {
+    for (idx, &(desc, keycap)) in rows.iter().enumerate() {
+        let mut row = div()
+            .px(px(10.))
+            .py(px(6.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.));
+
+        if idx + 1 < rows.len() {
+            row = row.border_b_1().border_color(theme.border_subtle);
+        }
+
         section = section.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .child(div().text_xs().text_color(theme.text_primary).child(desc))
+            row.child(div().text_xs().text_color(theme.text_secondary).child(desc))
                 .child(
                     div()
-                        .px(px(6.))
-                        .py(px(2.))
+                        .px(px(5.))
+                        .py(px(1.))
                         .rounded(px(4.))
-                        .bg(theme.badge_bg)
+                        .bg(theme.bg_app)
                         .border_1()
                         .border_color(theme.border)
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_secondary)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_primary)
                         .child(keycap),
                 ),
         );
@@ -780,8 +822,8 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
         .child(
             div()
                 .id("shortcuts-dialog")
-                .w(px(660.))
-                .rounded(px(12.))
+                .w(px(650.))
+                .rounded_lg()
                 .bg(theme.bg_surface_elevated)
                 .border_1()
                 .border_color(theme.border)
@@ -795,11 +837,11 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
                 // Header
                 .child(
                     div()
-                        .px(px(16.))
-                        .py(px(12.))
+                        .px(px(14.))
+                        .py(px(10.))
                         .bg(theme.bg_surface)
                         .border_b_1()
-                        .border_color(theme.border)
+                        .border_color(theme.border_subtle)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -807,56 +849,84 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .gap(px(2.))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.))
                                 .child(
-                                    div()
-                                        .text_base()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(theme.text_primary)
-                                        .child("Keyboard Shortcuts"),
+                                    img(logo_image())
+                                        .w(px(20.))
+                                        .h(px(20.))
+                                        .rounded(px(4.)),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(theme.text_muted)
-                                        .child("Acrobat-familiar single-key tools & power shortcuts"),
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(1.))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(theme.brand)
+                                                        .child(APP_NAME),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(theme.text_primary)
+                                                        .child("Keyboard Shortcuts"),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(theme.text_muted)
+                                                .child("Single-key tools & power shortcuts"),
+                                        ),
                                 ),
                         )
                         .child(
                             div()
                                 .id("shortcuts-close-btn")
-                                .px(px(10.))
-                                .py(px(5.))
-                                .rounded(px(6.))
-                                .bg(theme.bg_surface_elevated)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
+                                .w(px(24.))
+                                .h(px(24.))
+                                .rounded(px(5.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_sm()
+                                .text_color(theme.text_muted)
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(theme.bg_hover))
+                                .hover(move |s| {
+                                    s.bg(theme.bg_hover).text_color(theme.text_primary)
+                                })
                                 .on_click(move |_ev, window, cx| {
                                     cx.stop_propagation();
                                     close_btn(UiAction::CloseModal, window, cx);
                                 })
-                                .child("Close"),
+                                .child("×"),
                         ),
                 )
                 // 2-column grid
                 .child(
                     div()
-                        .p(px(16.))
+                        .p(px(14.))
                         .flex()
                         .flex_row()
-                        .gap(px(12.))
+                        .gap(px(10.))
                         .child(
                             div()
                                 .flex_1()
                                 .flex()
                                 .flex_col()
-                                .gap(px(12.))
+                                .gap(px(10.))
                                 .child(shortcut_section("Navigation", nav_rows, state))
                                 .child(shortcut_section("Power Actions", power_rows, state)),
                         )
@@ -865,7 +935,7 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
                                 .flex_1()
                                 .flex()
                                 .flex_col()
-                                .gap(px(12.))
+                                .gap(px(10.))
                                 .child(shortcut_section("Tools (Single-Key)", tool_rows, state))
                                 .child(shortcut_section("Editing & Files", edit_rows, state)),
                         ),

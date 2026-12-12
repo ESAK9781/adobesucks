@@ -3,7 +3,7 @@ use crate::state::{
 };
 use gpui::{
     AnyElement, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use pdf_engine::FormFieldKind;
 use pdf_sign::CertificateSource;
@@ -41,7 +41,7 @@ fn modal_shell(
                 .id((id, 1usize))
                 .w(px(width))
                 .max_h(px(640.))
-                .rounded(px(12.))
+                .rounded_lg()
                 .bg(theme.bg_surface_elevated)
                 .border_1()
                 .border_color(theme.border)
@@ -52,34 +52,34 @@ fn modal_shell(
                 .on_click(|_ev, _window, cx| {
                     cx.stop_propagation();
                 })
-                // Header
+                // Slim Header
                 .child(
                     div()
-                        .px(px(18.))
-                        .py(px(14.))
+                        .px(px(16.))
+                        .py(px(11.))
                         .bg(theme.bg_surface)
                         .border_b_1()
-                        .border_color(theme.border)
+                        .border_color(theme.border_subtle)
                         .flex()
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .gap(px(12.))
+                        .gap(px(10.))
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap(px(10.))
-                                .child(div().w(px(4.)).h(px(28.)).rounded(px(2.)).bg(accent_color))
+                                .child(div().w(px(3.)).h(px(22.)).rounded(px(2.)).bg(accent_color))
                                 .child(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(2.))
+                                        .gap(px(1.))
                                         .child(
                                             div()
-                                                .text_base()
+                                                .text_sm()
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(theme.text_primary)
                                                 .child(title_str),
@@ -95,9 +95,9 @@ fn modal_shell(
                         .child(
                             div()
                                 .id((id, 2usize))
-                                .w(px(26.))
-                                .h(px(26.))
-                                .rounded(px(6.))
+                                .w(px(22.))
+                                .h(px(22.))
+                                .rounded(px(5.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -113,15 +113,15 @@ fn modal_shell(
                         ),
                 )
                 // Body
-                .child(div().p(px(18.)).flex().flex_col().gap(px(12.)).child(body))
+                .child(div().p(px(16.)).flex().flex_col().gap(px(10.)).child(body))
                 // Footer
                 .child(
                     div()
-                        .px(px(18.))
-                        .py(px(12.))
+                        .px(px(16.))
+                        .py(px(10.))
                         .bg(theme.bg_surface)
                         .border_t_1()
-                        .border_color(theme.border)
+                        .border_color(theme.border_subtle)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -146,9 +146,9 @@ fn action_button(
     let label_str = label.into();
     div()
         .id(id)
-        .px(px(14.))
-        .py(px(7.))
-        .rounded(px(7.))
+        .px(px(12.))
+        .py(px(6.))
+        .rounded(px(6.))
         .bg(bg)
         .border_1()
         .border_color(border)
@@ -260,13 +260,13 @@ fn render_nuke_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyE
                 .py(px(5.))
                 .rounded(px(6.))
                 .bg(if is_selected {
-                    theme.danger_soft
+                    theme.brand_soft
                 } else {
                     theme.bg_surface
                 })
                 .border_1()
                 .border_color(if is_selected {
-                    theme.danger
+                    theme.brand
                 } else {
                     theme.border
                 })
@@ -277,7 +277,7 @@ fn render_nuke_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyE
                     FontWeight::MEDIUM
                 })
                 .text_color(if is_selected {
-                    theme.danger
+                    theme.brand
                 } else {
                     theme.text_secondary
                 })
@@ -305,10 +305,10 @@ fn render_nuke_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyE
         .child(
             div()
                 .p(px(10.))
-                .rounded(px(8.))
-                .bg(theme.danger_soft)
+                .rounded_lg()
+                .bg(theme.brand_soft)
                 .border_1()
-                .border_color(theme.danger)
+                .border_color(theme.brand)
                 .text_xs()
                 .text_color(theme.text_primary)
                 .child(
@@ -318,10 +318,10 @@ fn render_nuke_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyE
         .child(
             div()
                 .p(px(12.))
-                .rounded(px(8.))
+                .rounded_lg()
                 .bg(theme.bg_surface)
                 .border_1()
-                .border_color(theme.border_subtle)
+                .border_color(theme.border)
                 .flex()
                 .flex_col()
                 .gap(px(4.))
@@ -419,10 +419,10 @@ fn render_nuke_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyE
         .child(action_button(
             "nuke-execute-btn",
             "Nuke PDF Now",
+            theme.brand,
             theme.danger,
-            theme.danger,
-            theme.danger,
-            theme.bg_surface,
+            theme.brand,
+            rgb(0xFFFFFF).into(),
             UiAction::ExecuteNuke,
             dispatch.clone(),
         ))
@@ -433,7 +433,7 @@ fn render_nuke_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyE
         540.0,
         "Nuke PDF (Print & Restore Fields)",
         "Hard-strip all Adobe locks, XFA, DRM, and bloat while keeping your form data",
-        theme.danger,
+        theme.brand,
         body,
         footer,
         state,
@@ -575,10 +575,10 @@ fn render_merge_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         .child(action_button(
             "merge-execute-btn",
             "Merge PDFs",
-            theme.accent,
-            theme.accent_hover,
-            theme.accent,
-            theme.bg_surface,
+            theme.brand,
+            theme.danger,
+            theme.brand,
+            rgb(0xFFFFFF).into(),
             UiAction::ExecuteMerge,
             dispatch.clone(),
         ))
@@ -589,7 +589,7 @@ fn render_merge_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         520.0,
         "Merge PDFs",
         "Combine multiple PDF documents into a single clean PDF",
-        theme.accent,
+        theme.brand,
         body,
         footer,
         state,
@@ -666,10 +666,10 @@ fn render_split_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         .child(action_button(
             "split-execute-btn",
             "Split PDF",
-            theme.accent,
-            theme.accent_hover,
-            theme.accent,
-            theme.bg_surface,
+            theme.brand,
+            theme.danger,
+            theme.brand,
+            rgb(0xFFFFFF).into(),
             UiAction::ExecuteSplit,
             dispatch.clone(),
         ))
@@ -680,7 +680,7 @@ fn render_split_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         460.0,
         "Split PDF",
         "Extract page ranges into individual PDF files",
-        theme.accent,
+        theme.brand,
         body,
         footer,
         state,
@@ -787,15 +787,15 @@ fn render_sign_modal(
                     .p(px(8.))
                     .rounded(px(6.))
                     .bg(if is_selected {
-                        theme.accent_soft
+                        theme.brand_soft
                     } else {
                         theme.bg_app
                     })
                     .border_1()
                     .border_color(if is_selected {
-                        theme.accent
+                        theme.brand
                     } else {
-                        theme.border_subtle
+                        theme.border
                     })
                     .flex()
                     .flex_col()
@@ -961,10 +961,10 @@ fn render_sign_modal(
         .child(action_button(
             "sign-execute-btn",
             "Sign PDF",
-            theme.success,
-            theme.success,
-            theme.success,
-            theme.bg_surface,
+            theme.brand,
+            theme.danger,
+            theme.brand,
+            rgb(0xFFFFFF).into(),
             UiAction::ExecuteSign,
             dispatch.clone(),
         ))
@@ -975,7 +975,7 @@ fn render_sign_modal(
         560.0,
         "Sign Document (CAC / Keychain / PKCS#12)",
         "Embeds a standards-compliant adbe.pkcs7.detached CMS digital signature",
-        theme.success,
+        theme.brand,
         body,
         footer,
         state,
@@ -1058,10 +1058,10 @@ fn render_watermark_modal(state: &WorkspaceState, dispatch: ActionDispatcher) ->
         .child(action_button(
             "watermark-execute-btn",
             "Apply Watermark",
-            theme.accent,
-            theme.accent_hover,
-            theme.accent,
-            theme.bg_surface,
+            theme.brand,
+            theme.danger,
+            theme.brand,
+            rgb(0xFFFFFF).into(),
             UiAction::ExecuteWatermark,
             dispatch.clone(),
         ))
@@ -1072,7 +1072,7 @@ fn render_watermark_modal(state: &WorkspaceState, dispatch: ActionDispatcher) ->
         460.0,
         "Add Watermark",
         "Stamp diagonal text watermark across every page of the document",
-        theme.accent,
+        theme.brand,
         body,
         footer,
         state,
@@ -1151,10 +1151,10 @@ fn render_bates_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         .child(action_button(
             "bates-execute-btn",
             "Apply Bates Numbers",
-            theme.accent,
-            theme.accent_hover,
-            theme.accent,
-            theme.bg_surface,
+            theme.brand,
+            theme.danger,
+            theme.brand,
+            rgb(0xFFFFFF).into(),
             UiAction::ExecuteBates,
             dispatch.clone(),
         ))
@@ -1165,7 +1165,7 @@ fn render_bates_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         460.0,
         "Apply Bates Numbering",
         "Add sequential legal/archival Bates stamps to every page",
-        theme.accent,
+        theme.brand,
         body,
         footer,
         state,
@@ -1237,14 +1237,14 @@ fn render_export_images_modal(state: &WorkspaceState, dispatch: ActionDispatcher
         .child(action_button(
             "export-execute-btn",
             "Export PNGs",
-            theme.accent,
-            theme.accent_hover,
-            theme.accent,
-            theme.bg_surface,
+            theme.brand,
+            theme.danger,
+            theme.brand,
+            rgb(0xFFFFFF).into(),
             UiAction::ShowToast(
                 ToastKind::Success,
                 format!("Queued image export for {page_count} page(s)"),
-                Some("Tip: You can also batch-export via `unbindpdf render`.".to_string()),
+                Some("Tip: You can also batch-export via `fuckadobe render`.".to_string()),
             ),
             dispatch.clone(),
         ))
@@ -1255,7 +1255,7 @@ fn render_export_images_modal(state: &WorkspaceState, dispatch: ActionDispatcher
         460.0,
         "Export Pages as Images",
         "Render every PDF page as crisp high-DPI PNG images",
-        theme.accent,
+        theme.brand,
         body,
         footer,
         state,
@@ -1293,25 +1293,25 @@ pub fn render_toasts(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyE
     let theme = state.theme;
     let mut stack = div()
         .absolute()
-        .bottom(px(16.))
-        .right(px(16.))
-        .w(px(340.))
+        .bottom(px(14.))
+        .right(px(14.))
+        .w(px(320.))
         .flex()
         .flex_col()
-        .gap(px(8.));
+        .gap(px(6.));
 
     for toast in &state.toasts {
-        let (accent, soft_bg) = match toast.kind {
-            ToastKind::Info => (theme.accent, theme.accent_soft),
-            ToastKind::Success => (theme.success, theme.success_soft),
-            ToastKind::Warning => (theme.warning, theme.warning_soft),
-            ToastKind::Error => (theme.danger, theme.danger_soft),
+        let accent = match toast.kind {
+            ToastKind::Info => theme.accent,
+            ToastKind::Success => theme.success,
+            ToastKind::Warning => theme.warning,
+            ToastKind::Error => theme.brand,
         };
 
         let toast_id = toast.id;
         let dismiss_dispatch = dispatch.clone();
 
-        let mut text_col = div().flex().flex_col().gap(px(2.)).flex_1().child(
+        let mut text_col = div().flex().flex_col().gap(px(1.)).flex_1().child(
             div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -1323,52 +1323,43 @@ pub fn render_toasts(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyE
             text_col = text_col.child(
                 div()
                     .text_xs()
-                    .text_color(theme.text_secondary)
+                    .text_color(theme.text_muted)
                     .child(detail.clone()),
             );
         }
 
         stack = stack.child(
             div()
-                .rounded(px(9.))
+                .rounded_lg()
                 .bg(theme.bg_surface_elevated)
                 .border_1()
-                .border_color(accent)
+                .border_color(theme.border)
                 .shadow_md()
                 .overflow_hidden()
+                .flex()
+                .flex_row()
+                .items_stretch()
+                .child(div().w(px(3.)).flex_shrink_0().bg(accent))
                 .child(
                     div()
-                        .w_full()
-                        .px(px(12.))
-                        .py(px(10.))
-                        .bg(soft_bg)
+                        .flex_1()
+                        .px(px(10.))
+                        .py(px(8.))
                         .flex()
                         .flex_row()
                         .items_start()
                         .justify_between()
                         .gap(px(8.))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_start()
-                                .gap(px(8.))
-                                .flex_1()
-                                .child(
-                                    div()
-                                        .mt(px(4.))
-                                        .w(px(7.))
-                                        .h(px(7.))
-                                        .rounded_full()
-                                        .bg(accent),
-                                )
-                                .child(text_col),
-                        )
+                        .child(text_col)
                         .child(
                             div()
                                 .id(("toast-dismiss", toast_id as usize))
-                                .px(px(4.))
+                                .w(px(18.))
+                                .h(px(18.))
                                 .rounded(px(4.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .text_xs()
                                 .text_color(theme.text_muted)
                                 .cursor_pointer()
