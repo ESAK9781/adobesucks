@@ -1,6 +1,5 @@
 use crate::state::{ActionDispatcher, ModalKind, ToolMode, UiAction, WorkspaceState};
 use crate::theme::Theme;
-use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
@@ -66,21 +65,21 @@ impl GhostStyle {
         }
     }
 
-    /// Subtle tinted active state (used for toggles that are "on").
-    fn tinted(bg: Hsla, text: Hsla) -> Self {
+    /// Neutral pressed state (used for the active tool and toggles that are "on").
+    fn active(theme: &Theme) -> Self {
         Self {
-            bg,
-            hover_bg: bg,
-            text,
-            hover_text: text,
-            weight: FontWeight::SEMIBOLD,
+            bg: theme.bg_active,
+            hover_bg: theme.bg_active,
+            text: theme.text_primary,
+            hover_text: theme.text_primary,
+            weight: FontWeight::MEDIUM,
         }
     }
 
-    /// Ghost when `active` is false, tinted with the brand crimson when true.
+    /// Plain ghost when `active` is false, neutral pressed fill when true.
     fn toggle(theme: &Theme, active: bool) -> Self {
         if active {
-            Self::tinted(theme.brand_soft, theme.brand)
+            Self::active(theme)
         } else {
             Self::plain(theme, theme.text_secondary)
         }
@@ -168,23 +167,11 @@ fn render_brand_mark(theme: &Theme) -> AnyElement {
         )
         .child(
             div()
-                .flex()
-                .flex_row()
-                .items_center()
                 .text_sm()
                 .whitespace_nowrap()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_primary)
-                        .child("fuck"),
-                )
-                .child(
-                    div()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.brand)
-                        .child("adobe"),
-                ),
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_primary)
+                .child("fuckadobe"),
         )
         .into_any_element()
 }
@@ -217,21 +204,15 @@ fn render_tab_bar(state: &WorkspaceState, dispatch: &ActionDispatcher) -> AnyEle
             .gap(px(6.))
             .h_full();
 
-        if has_lock {
-            content = content.child(dot(theme.brand, 6.));
-        } else if has_xfa_or_portfolio {
-            content = content.child(dot(theme.warning, 6.));
+        // A single tiny muted dot flags documents with restrictions / legacy containers.
+        if has_lock || has_xfa_or_portfolio {
+            content = content.child(dot(theme.text_muted, 5.));
         }
 
         content = content.child(div().max_w(px(160.)).truncate().child(tab.title.clone()));
 
         if is_dirty {
-            content = content.child(
-                div()
-                    .text_color(theme.brand)
-                    .font_weight(FontWeight::BOLD)
-                    .child("•"),
-            );
+            content = content.child(div().text_color(theme.text_muted).child("•"));
         }
 
         content = content.child(
@@ -273,9 +254,15 @@ fn render_tab_bar(state: &WorkspaceState, dispatch: &ActionDispatcher) -> AnyEle
             } else {
                 gpui::transparent_black()
             })
+            .border_1()
+            .border_color(if is_active {
+                theme.border_subtle
+            } else {
+                gpui::transparent_black()
+            })
             .text_xs()
             .font_weight(if is_active {
-                FontWeight::SEMIBOLD
+                FontWeight::MEDIUM
             } else {
                 FontWeight::NORMAL
             })
@@ -295,19 +282,7 @@ fn render_tab_bar(state: &WorkspaceState, dispatch: &ActionDispatcher) -> AnyEle
             .on_click(move |_ev, window, cx| {
                 select_dispatch(UiAction::SelectTab(idx), window, cx);
             })
-            .child(content)
-            .when(is_active, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .bottom(px(0.))
-                        .left(px(8.))
-                        .right(px(8.))
-                        .h(px(2.))
-                        .rounded_full()
-                        .bg(theme.brand),
-                )
-            });
+            .child(content);
 
         tab_strip = tab_strip.child(tab_el);
     }
@@ -427,7 +402,7 @@ fn render_ribbon(state: &WorkspaceState, dispatch: &ActionDispatcher) -> AnyElem
         dispatch.clone(),
     );
     let save_btn = if is_dirty {
-        save_btn.child(dot(theme.brand, 5.))
+        save_btn.child(dot(theme.text_muted, 4.))
     } else {
         save_btn
     };
@@ -491,11 +466,7 @@ fn render_ribbon(state: &WorkspaceState, dispatch: &ActionDispatcher) -> AnyElem
 
     for (idx, &tool) in RIBBON_TOOLS.iter().enumerate() {
         let is_active = state.tool == tool;
-        let style = if is_active {
-            GhostStyle::tinted(theme.brand_soft, theme.brand)
-        } else {
-            GhostStyle::plain(&theme, theme.text_secondary)
-        };
+        let style = GhostStyle::toggle(&theme, is_active);
         tool_strip = tool_strip.child(
             ghost_button(
                 ("ribbon-tool", idx),
@@ -508,45 +479,30 @@ fn render_ribbon(state: &WorkspaceState, dispatch: &ActionDispatcher) -> AnyElem
                 div()
                     .text_size(px(9.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if is_active {
-                        theme.brand
-                    } else {
-                        theme.text_muted
-                    })
-                    .opacity(if is_active { 0.75 } else { 1.0 })
+                    .text_color(theme.text_muted)
                     .child(tool.shortcut()),
             ),
         );
     }
 
     // Right cluster: Find | Unlock, Nuke, Merge, Sign | inspector toggle.
-    let unlock_style = if is_locked {
-        GhostStyle {
-            bg: theme.warning_soft,
-            hover_bg: theme.warning_soft,
-            text: theme.warning,
-            hover_text: theme.text_primary,
-            weight: FontWeight::SEMIBOLD,
-        }
-    } else {
-        GhostStyle::plain(&theme, theme.text_secondary)
-    };
+    // Only Unlock carries a (text-only) warning tint, and only when restrictions exist.
+    let unlock_style = GhostStyle::plain(
+        &theme,
+        if is_locked {
+            theme.warning
+        } else {
+            theme.text_secondary
+        },
+    );
 
+    // Nuke is plain at rest; a muted danger tint appears on hover only.
     let nuke_style = GhostStyle {
-        bg: theme.brand_soft,
-        hover_bg: theme.brand,
-        text: theme.brand,
-        hover_text: gpui::white(),
-        weight: FontWeight::SEMIBOLD,
+        hover_text: theme.danger,
+        ..GhostStyle::plain(&theme, theme.text_secondary)
     };
 
-    let sign_style = GhostStyle {
-        bg: theme.accent_soft,
-        hover_bg: theme.accent_soft,
-        text: theme.accent,
-        hover_text: theme.text_primary,
-        weight: FontWeight::SEMIBOLD,
-    };
+    let sign_style = GhostStyle::plain(&theme, theme.text_secondary);
 
     let power_cluster = div()
         .flex()
@@ -721,7 +677,6 @@ fn render_search_bar(
 
 struct BannerSpec {
     id: &'static str,
-    accent: Hsla,
     tag: &'static str,
     message: String,
     action_label: &'static str,
@@ -733,74 +688,65 @@ struct BannerSpec {
 fn render_banner(spec: BannerSpec, theme: &Theme, dispatch: &ActionDispatcher) -> AnyElement {
     let action_dispatch = dispatch.clone();
     let dismiss_dispatch = dispatch.clone();
-    let accent = spec.accent;
     let action = spec.action;
+    let hover_bg = theme.bg_hover;
     let dismiss_action = UiAction::DismissBanner(spec.dismiss_key.to_string());
 
     div()
         .h(px(30.))
         .w_full()
+        .px_3()
         .bg(theme.bg_surface_elevated)
         .border_b_1()
-        .border_color(theme.border_subtle)
+        .border_color(theme.border)
         .flex()
         .flex_row()
         .items_center()
-        .child(div().flex_shrink_0().w(px(3.)).h_full().bg(accent))
+        .gap(px(10.))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_muted)
+                .child(spec.tag),
+        )
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.))
-                .h_full()
-                .px_3()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(accent)
-                        .child(spec.tag),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.text_secondary)
-                        .child(spec.message),
-                )
-                .child(
-                    div()
-                        .id(spec.id)
-                        .flex_shrink_0()
-                        .px(px(10.))
-                        .py(px(2.))
-                        .rounded_md()
-                        .bg(accent)
-                        .text_xs()
-                        .whitespace_nowrap()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(gpui::white())
-                        .cursor_pointer()
-                        .hover(|s| s.opacity(0.88))
-                        .on_click(move |_ev, window, cx| {
-                            action_dispatch(action.clone(), window, cx);
-                        })
-                        .child(spec.action_label),
-                )
-                .child(ghost_button(
-                    spec.dismiss_id,
-                    "×",
-                    GhostStyle::plain(theme, theme.text_muted),
-                    dismiss_action,
-                    dismiss_dispatch,
-                )),
+                .truncate()
+                .text_xs()
+                .text_color(theme.text_secondary)
+                .child(spec.message),
         )
+        .child(
+            div()
+                .id(spec.id)
+                .flex_shrink_0()
+                .px(px(8.))
+                .py(px(1.))
+                .rounded_md()
+                .bg(theme.bg_surface)
+                .border_1()
+                .border_color(theme.border)
+                .text_xs()
+                .whitespace_nowrap()
+                .text_color(theme.text_primary)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(move |_ev, window, cx| {
+                    action_dispatch(action.clone(), window, cx);
+                })
+                .child(spec.action_label),
+        )
+        .child(ghost_button(
+            spec.dismiss_id,
+            "×",
+            GhostStyle::plain(theme, theme.text_muted),
+            dismiss_action,
+            dismiss_dispatch,
+        ))
         .into_any_element()
 }
 
@@ -846,7 +792,6 @@ pub fn render_smart_banners(state: &WorkspaceState, dispatch: ActionDispatcher) 
         };
         specs.push(BannerSpec {
             id: "banner-strip-locks-btn",
-            accent: theme.brand,
             tag: "Locked",
             message,
             action_label: "Strip All Locks",
@@ -859,7 +804,6 @@ pub fn render_smart_banners(state: &WorkspaceState, dispatch: ActionDispatcher) 
     if tab.xfa.is_xfa && !tab.dismissed_xfa_banner {
         specs.push(BannerSpec {
             id: "banner-convert-xfa-btn",
-            accent: theme.warning,
             tag: "XFA",
             message: format!(
                 "Adobe XFA form ({} fields) — convert to a clean standard PDF",
@@ -875,7 +819,6 @@ pub fn render_smart_banners(state: &WorkspaceState, dispatch: ActionDispatcher) 
     if tab.portfolio.is_portfolio && !tab.dismissed_portfolio_banner {
         specs.push(BannerSpec {
             id: "banner-flatten-portfolio-btn",
-            accent: theme.warning,
             tag: "Portfolio",
             message: format!(
                 "PDF Portfolio with {} embedded files",

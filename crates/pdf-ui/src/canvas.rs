@@ -368,7 +368,7 @@ fn page_tint(mode: ReadingMode) -> Option<Hsla> {
         // Warm paper tone multiplied over the page.
         ReadingMode::Sepia => Some(rgba(0xC08A3A40).into()),
         // Dim the bright white page for night reading.
-        ReadingMode::NightInvert => Some(rgba(0x0B0F1A9E).into()),
+        ReadingMode::NightInvert => Some(rgba(0x0E0E109E).into()),
     }
 }
 
@@ -404,7 +404,7 @@ fn render_page(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(rgba(0x94A3B8FF))
+                    .text_color(rgba(0x8A8A92FF))
                     .text_sm()
                     .child("Rendering…")
                     .into_any_element(),
@@ -443,7 +443,7 @@ fn render_page(
         sheet = sheet.child(div().absolute().inset_0().bg(tint));
     }
     if is_current && tab.page_infos.len() > 1 && tab.view_mode != ViewMode::SinglePage {
-        sheet = sheet.border_1().border_color(theme.accent_soft);
+        sheet = sheet.border_1().border_color(theme.border);
     }
     sheet = sheet.child(
         div()
@@ -466,8 +466,8 @@ fn render_page(
                 .py(px(2.0))
                 .rounded_full()
                 .text_xs()
-                .bg(if is_current { theme.accent_soft } else { theme.badge_bg })
-                .text_color(if is_current { theme.accent } else { theme.text_muted })
+                .bg(if is_current { theme.bg_active } else { gpui::transparent_black() })
+                .text_color(if is_current { theme.text_secondary } else { theme.text_muted })
                 .child(format!("{}", page + 1)),
         )
         .into_any_element()
@@ -634,11 +634,8 @@ fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: Actio
                         .ml(px(2.0))
                         .flex()
                         .items_center()
-                        .rounded_full()
-                        .bg(theme.brand_soft)
                         .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.brand)
+                        .text_color(theme.text_secondary)
                         .child(format!("{} · {}", state.tool.label(), state.tool.shortcut())),
                 ),
         )
@@ -649,178 +646,77 @@ fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: Actio
 // Welcome / empty state
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
-fn action_card(
+/// Quiet hairline-bordered button used on the welcome screen.
+fn welcome_button(
     theme: &Theme,
     id: &'static str,
-    icon: &'static str,
-    title: &'static str,
-    subtitle: &'static str,
+    label: &'static str,
     shortcut: Option<&'static str>,
-    primary: bool,
     on_click: impl Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let hover_border = if primary { theme.brand } else { theme.text_muted.opacity(0.6) };
     let hover_bg = theme.bg_hover;
-    let accent = if primary { theme.brand } else { theme.text_secondary };
     div()
         .id(id)
-        .w(px(196.0))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
-        .px(px(12.0))
-        .py(px(10.0))
-        .rounded_lg()
+        .gap(px(8.0))
+        .px_3()
+        .py_1p5()
+        .rounded_md()
         .border_1()
-        .border_color(if primary { theme.brand.opacity(0.45) } else { theme.border })
-        .bg(if primary { theme.brand_soft } else { theme.bg_surface })
+        .border_color(theme.border)
+        .bg(theme.bg_surface)
+        .text_sm()
+        .text_color(theme.text_primary)
         .cursor_pointer()
-        .hover(move |s| s.border_color(hover_border).bg(hover_bg))
+        .hover(move |s| s.bg(hover_bg))
         .on_click(on_click)
-        .child(
-            div()
-                .flex_none()
-                .size(px(28.0))
-                .rounded_md()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(if primary { theme.brand } else { theme.bg_surface_elevated })
-                .text_color(if primary { gpui::white() } else { accent })
-                .text_sm()
-                .child(icon),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_primary)
-                        .child(title),
-                )
-                .child(div().text_xs().text_color(theme.text_muted).truncate().child(subtitle)),
-        )
-        .children(shortcut.map(|s| {
-            div()
-                .flex_none()
-                .text_xs()
-                .text_color(if primary { theme.brand } else { theme.text_muted })
-                .child(s)
-        }))
+        .child(label)
+        .children(shortcut.map(|s| div().text_xs().text_color(theme.text_muted).child(s)))
         .into_any_element()
 }
 
-/// Demo fixtures shown in the welcome strip: (kind, title, subtitle, dot color).
-fn demo_docs(theme: &Theme) -> [(&'static str, &'static str, &'static str, Hsla); 5] {
-    [
-        ("form", "Form", "Fields + signature", theme.accent),
-        ("locked", "Locked", "Encryption & DocMDP", theme.brand),
-        ("xfa", "XFA", "Convert to standard", theme.warning),
-        ("portfolio", "Portfolio", "Flatten embedded PDFs", theme.warning),
-        ("simple", "Multi-page", "Reading view test", theme.success),
-    ]
-}
+/// Sample fixtures offered on the welcome screen: (kind, label).
+const SAMPLE_DOCS: [(&str, &str); 5] = [
+    ("form", "Form"),
+    ("locked", "Locked"),
+    ("xfa", "XFA"),
+    ("portfolio", "Portfolio"),
+    ("simple", "Multi-page"),
+];
 
-fn demo_pill(
-    theme: &Theme,
-    dispatch: &ActionDispatcher,
-    kind: &'static str,
-    label: &'static str,
-    hint: &'static str,
-    dot: Hsla,
-) -> AnyElement {
-    let hover_bg = theme.bg_hover;
-    let hover_border = theme.text_muted.opacity(0.6);
+fn sample_link(theme: &Theme, dispatch: &ActionDispatcher, kind: &'static str, label: &'static str) -> AnyElement {
+    let hover_text = theme.text_primary;
     div()
         .id(SharedString::from(format!("demo-{kind}")))
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .px(px(10.0))
-        .py(px(8.0))
-        .rounded_lg()
-        .border_1()
-        .border_color(theme.border_subtle)
-        .bg(theme.bg_surface)
+        .text_color(theme.text_muted)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+        .hover(move |s| s.text_color(hover_text))
         .on_click(on_click_dispatch(dispatch, UiAction::NewSampleDocument(kind.to_string())))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .child(div().flex_none().size(px(6.0)).rounded_full().bg(dot))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .truncate()
-                        .child(label),
-                ),
-        )
-        .child(div().text_xs().text_color(theme.text_muted).truncate().child(hint))
+        .child(label)
         .into_any_element()
 }
 
 fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElement {
     let theme = &state.theme;
-    let hints: [(&'static str, &'static str); 5] = [
-        ("⌘O", "Open"),
-        ("⌘K", "Commands"),
-        ("⌘F", "Find"),
-        ("V H T R S", "Tools"),
-        ("?", "Shortcuts"),
-    ];
-    let mut footer = div()
+    let separator = || div().text_color(theme.text_muted.opacity(0.5)).child("·");
+
+    let mut samples = div()
         .flex()
         .flex_row()
         .flex_wrap()
         .justify_center()
         .items_center()
         .gap(px(8.0))
-        .text_xs();
-    for (i, (key, what)) in hints.into_iter().enumerate() {
+        .text_xs()
+        .child(div().mr(px(4.0)).text_color(theme.text_muted).child("Samples:"));
+    for (i, (kind, label)) in SAMPLE_DOCS.into_iter().enumerate() {
         if i > 0 {
-            footer = footer.child(div().text_color(theme.text_muted.opacity(0.5)).child("·"));
+            samples = samples.child(separator());
         }
-        footer = footer.child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(4.0))
-                .child(div().text_color(theme.text_secondary).font_weight(FontWeight::MEDIUM).child(key))
-                .child(div().text_color(theme.text_muted).child(what)),
-        );
+        samples = samples.child(sample_link(theme, &dispatch, kind, label));
     }
-
-    let logo_ring = vec![
-        BoxShadow {
-            color: theme.brand.opacity(0.28),
-            offset: point(px(0.0), px(8.0)),
-            blur_radius: px(24.0),
-            spread_radius: px(-6.0),
-            inset: false,
-        },
-        BoxShadow {
-            color: theme.border,
-            offset: point(px(0.0), px(0.0)),
-            blur_radius: px(0.0),
-            spread_radius: px(1.0),
-            inset: false,
-        },
-    ];
 
     div()
         .id("welcome-scroll")
@@ -836,102 +732,61 @@ fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElem
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(28.0))
+                .gap(px(20.0))
                 .py(px(40.0))
                 .px(px(24.0))
-                // Brand
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .items_center()
                         .gap(px(10.0))
+                        .child(img(crate::brand::logo_image()).w(px(48.0)).h(px(48.0)).rounded_xl())
                         .child(
                             div()
-                                .size(px(64.0))
-                                .rounded_xl()
-                                .shadow(logo_ring)
-                                .child(img(crate::brand::logo_image()).w(px(64.0)).h(px(64.0)).rounded_xl()),
-                        )
-                        .child(
-                            div()
-                                .mt(px(4.0))
-                                .flex()
-                                .flex_row()
-                                .text_2xl()
-                                .font_weight(FontWeight::BOLD)
-                                .child(div().text_color(theme.text_primary).child("fuck"))
-                                .child(div().text_color(theme.brand).child("adobe")),
-                        )
-                        .child(div().text_sm().text_color(theme.text_muted).child(crate::brand::APP_TAGLINE)),
+                                .text_lg()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child("fuckadobe"),
+                        ),
                 )
-                // Primary actions
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .flex_wrap()
                         .justify_center()
-                        .gap(px(10.0))
-                        .child(action_card(
+                        .gap(px(8.0))
+                        .child(welcome_button(
                             theme,
                             "welcome-open",
-                            "↥",
-                            "Open PDF",
-                            "Browse for PDF files",
+                            "Open PDF…",
                             Some("⌘O"),
-                            true,
                             on_click_dispatch(&dispatch, UiAction::OpenFileDialog),
                         ))
-                        .child(action_card(
+                        .child(welcome_button(
                             theme,
                             "welcome-merge",
-                            "⊕",
-                            "Merge PDFs",
-                            "Combine into one",
+                            "Merge PDFs…",
                             None,
-                            false,
                             on_click_dispatch(&dispatch, UiAction::OpenModal(ModalKind::MergeQueue)),
                         ))
-                        .child(action_card(
+                        .child(welcome_button(
                             theme,
                             "welcome-palette",
-                            "⌘",
-                            "Command Palette",
-                            "Every tool & action",
+                            "Commands…",
                             Some("⌘K"),
-                            false,
                             on_click_dispatch(&dispatch, UiAction::OpenModal(ModalKind::CommandPalette)),
                         )),
                 )
-                // Demo documents — one balanced row of five.
+                .child(samples)
                 .child(
                     div()
-                        .w_full()
-                        .max_w(px(640.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_muted)
-                                .child("Try a demo document"),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_row()
-                                .gap(px(8.0))
-                                .children(demo_docs(theme).into_iter().map(|(kind, label, hint, dot)| {
-                                    demo_pill(theme, &dispatch, kind, label, hint, dot)
-                                })),
-                        ),
-                )
-                // Keyboard hints
-                .child(footer),
+                        .mt(px(12.0))
+                        .text_xs()
+                        .text_color(theme.text_muted.opacity(0.8))
+                        .child("⌘O Open  ·  ⌘K Commands  ·  ? Shortcuts"),
+                ),
         )
         .into_any_element()
 }

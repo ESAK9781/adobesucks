@@ -290,12 +290,12 @@ fn pill(text: impl Into<String>, bg: Hsla, fg: Hsla) -> Div {
     div()
         .px(px(5.0))
         .py(px(1.0))
-        .rounded(px(6.0))
+        .rounded(px(4.0))
         .bg(bg)
         .text_color(fg)
         .text_size(px(9.0))
         .line_height(px(12.0))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .child(text.into())
 }
@@ -384,11 +384,10 @@ pub fn render_page_overlays(
                 .rounded(px(999.0))
                 .bg(theme.bg_surface_elevated.opacity(0.92))
                 .border_1()
-                .border_color(theme.accent)
-                .shadow_md()
+                .border_color(theme.border)
+                .shadow_sm()
                 .text_size(px(11.0))
-                .text_color(theme.text_primary)
-                .child(div().size(px(6.0)).rounded_full().bg(theme.accent))
+                .text_color(theme.text_secondary)
                 .child(hint)
                 .into_any_element(),
         );
@@ -655,7 +654,7 @@ fn render_annotation(
         }
         AnnotationKind::Link => placed(r)
             .border_b_1()
-            .border_color(hexa(0x3B82F666)),
+            .border_color(hexa(0x6B8EC955)),
         AnnotationKind::Other(_) => placed(r)
             .border_1()
             .border_dashed()
@@ -692,11 +691,12 @@ fn render_annotation(
         .w(px(w + 6.0))
         .h(px(h + 6.0))
         .rounded(px(3.0))
-        .border_2()
+        .border_1()
         .border_color(theme.accent);
     let page_index = annot.page_index;
     let id = annot.id.clone();
     let d = dispatch.clone();
+    let danger = theme.danger;
     let delete = div()
         .absolute()
         .left(px(l + w - 6.0))
@@ -706,15 +706,15 @@ fn render_annotation(
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(theme.danger)
+        .bg(hexa(0x1C1C1FE6))
         .border_1()
-        .border_color(hex(0xFFFFFF))
-        .shadow_md()
-        .text_color(hex(0xFFFFFF))
+        .border_color(hexa(0xFFFFFF33))
+        .shadow_sm()
+        .text_color(hex(0xEAEAEF))
         .text_size(px(12.0))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .hover(|s| s.bg(hex(0xB91C1C)))
+        .hover(move |s| s.bg(danger))
         .child("×")
         .on_mouse_down(
             MouseButton::Left,
@@ -756,9 +756,13 @@ fn render_field(
     let placing = is_placement_tool(tool);
     let selected = tab.selected_field_name.as_deref() == Some(field.name.as_str());
     let form_edit = tool == ToolMode::FormEdit;
-    let cobalt = theme.accent;
-    // Ultra-subtle hairline for fields at rest; crisp accent on hover / focus.
-    let hairline = hexa(0x3B82F633);
+    // Muted slate: invisible at rest, ultra-faint hairline on hover, crisp when selected/editing.
+    let cobalt = hex(0x6B8EC9);
+    let hairline = hexa(0x6B8EC955);
+    let rest = hexa(0x00000000);
+    let tint = hexa(0x6B8EC910);
+    // In Forms mode fields are revealed with the faint hairline so they can be found.
+    let idle_border = if form_edit { hairline } else { rest };
     let name = field.name.clone();
     let d = dispatch.clone();
 
@@ -769,15 +773,13 @@ fn render_field(
             el = el
                 .rounded(px(3.0))
                 .border_1()
-                .border_color(hexa(0x10B98166))
-                .bg(hexa(0x10B98114))
+                .border_color(hexa(0x5FA88244))
                 .child(
                     div()
                         .absolute()
                         .top(px(-7.0))
                         .right(px(-3.0))
-                        .shadow_sm()
-                        .child(pill("✓ Signed", theme.success, hex(0xFFFFFF))),
+                        .child(pill("Signed", hexa(0x1C1C1FCC), hex(0x8CC4A4))),
                 );
             if !placing {
                 el = el.cursor_pointer().on_mouse_down(
@@ -793,11 +795,10 @@ fn render_field(
             let rect = field.rect;
             el = el
                 .rounded(px(3.0))
-                .bg(cobalt.opacity(0.06))
                 .border_1()
                 .border_dashed()
-                .border_color(theme.accent)
-                .hover(move |s| s.bg(cobalt.opacity(0.14)))
+                .border_color(hexa(0x6B8EC988))
+                .hover(move |s| s.bg(tint))
                 .cursor_pointer()
                 // The badge hangs off the top-right corner so it never collides with any
                 // placeholder text ("Sign here", "X ____") printed inside the PDF's own box.
@@ -806,8 +807,7 @@ fn render_field(
                         .absolute()
                         .top(px(-7.0))
                         .right(px(-3.0))
-                        .shadow_sm()
-                        .child(pill("✍ Sign", cobalt, hex(0xFFFFFF))),
+                        .child(pill("Sign", hexa(0x1C1C1FCC), hex(0xEAEAEF))),
                 );
             // Signature fields stay clickable with SignPlace: targeting a real field beats free placement.
             if !placing || tool == ToolMode::SignPlace {
@@ -836,8 +836,8 @@ fn render_field(
                 .items_center()
                 .justify_center()
                 .border_1()
-                .border_color(if form_edit || selected { cobalt } else { hairline })
-                .bg(if form_edit { hexa(0x3B82F61A) } else { hexa(0x00000000) })
+                .border_color(if selected { cobalt } else { idle_border })
+                .bg(rest)
                 .when_radio(is_radio)
                 .when_checked(field.is_checked, mark_size, is_radio);
             if field.is_readonly {
@@ -850,7 +850,7 @@ fn render_field(
                         .child("🔒"),
                 );
             } else {
-                el = el.hover(move |s| s.bg(hexa(0x3B82F61A)).border_color(cobalt));
+                el = el.hover(move |s| s.bg(tint).border_color(hairline));
                 if !placing {
                     let checked = field.is_checked;
                     el = el.cursor_pointer().on_mouse_down(
@@ -885,7 +885,7 @@ fn render_field(
                 el = el
                     .bg(hex(0xFFFFFF))
                     .text_color(hex(0x0F172A))
-                    .border_2()
+                    .border_1()
                     .border_color(cobalt)
                     .rounded(px(2.0))
                     .child(div().whitespace_nowrap().child(tab.editing_field_buffer.clone()))
@@ -894,9 +894,9 @@ fn render_field(
                 el = el
                     .border_1()
                     .rounded(px(2.0))
-                    .border_color(if selected { cobalt } else { hairline })
-                    .bg(if selected || form_edit { hexa(0x3B82F614) } else { hexa(0x00000000) })
-                    .hover(move |s| s.bg(hexa(0x3B82F614)).border_color(cobalt));
+                    .border_color(if selected { cobalt } else { idle_border })
+                    .bg(if selected { tint } else { rest })
+                    .hover(move |s| s.bg(tint).border_color(hairline));
             }
             if field.is_readonly {
                 el = el.child(
@@ -925,8 +925,8 @@ fn render_field(
             el = el
                 .rounded(px(2.0))
                 .border_1()
-                .border_color(if selected || form_edit { cobalt } else { hairline })
-                .bg(if selected || form_edit { hexa(0x3B82F614) } else { hexa(0x00000000) })
+                .border_color(if selected { cobalt } else { idle_border })
+                .bg(if selected { tint } else { rest })
                 .child(
                     div()
                         .absolute()
@@ -941,15 +941,15 @@ fn render_field(
                                 .rounded(px(6.0))
                                 .bg(hex(0xFFFFFF))
                                 .border_1()
-                                .border_color(hairline)
+                                .border_color(hexa(0x0000001A))
                                 .text_size(px(caret_size))
                                 .line_height(px(caret_size + 2.0))
-                                .text_color(cobalt)
+                                .text_color(hex(0x6B6B73))
                                 .child("▾"),
                         ),
                 );
             if !field.is_readonly {
-                el = el.hover(move |s| s.bg(hexa(0x3B82F614)).border_color(cobalt));
+                el = el.hover(move |s| s.bg(tint).border_color(hairline));
                 if !placing {
                     let options = field.options.clone();
                     let value = field.value.clone();
