@@ -1,13 +1,13 @@
-use crate::state::{
-    ActionDispatcher, ModalKind, ReadingMode, ToolMode, UiAction, ViewMode, WorkspaceState,
-};
+use crate::state::{ActionDispatcher, ModalKind, ToolMode, UiAction, WorkspaceState};
+use crate::theme::Theme;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
 use pdf_engine::PdfRect;
 
-/// Primary compact tools shown in the Acrobat-familiar center tool strip.
+/// Editing tools shown in the borderless center tool strip.
 const RIBBON_TOOLS: &[ToolMode] = &[
     ToolMode::Select,
     ToolMode::Hand,
@@ -19,185 +19,188 @@ const RIBBON_TOOLS: &[ToolMode] = &[
     ToolMode::FormEdit,
 ];
 
-fn next_view_mode(mode: ViewMode) -> ViewMode {
-    match mode {
-        ViewMode::Continuous => ViewMode::SinglePage,
-        ViewMode::SinglePage => ViewMode::FacingTwoUp,
-        ViewMode::FacingTwoUp => ViewMode::Continuous,
-    }
-}
-
-fn view_mode_label(mode: ViewMode) -> &'static str {
-    match mode {
-        ViewMode::Continuous => "Scroll",
-        ViewMode::SinglePage => "Page",
-        ViewMode::FacingTwoUp => "2-Up",
-    }
-}
-
-fn next_reading_mode(mode: ReadingMode) -> ReadingMode {
-    match mode {
-        ReadingMode::Normal => ReadingMode::Sepia,
-        ReadingMode::Sepia => ReadingMode::NightInvert,
-        ReadingMode::NightInvert => ReadingMode::Normal,
-    }
-}
-
-fn reading_mode_label(mode: ReadingMode) -> &'static str {
-    match mode {
-        ReadingMode::Normal => "Day",
-        ReadingMode::Sepia => "Sepia",
-        ReadingMode::NightInvert => "Night",
-    }
-}
-
-fn compact_tool_label(tool: ToolMode) -> &'static str {
+fn ribbon_tool_label(tool: ToolMode) -> &'static str {
     match tool {
         ToolMode::Select => "Select",
         ToolMode::Hand => "Hand",
-        ToolMode::Highlight => "Hi",
+        ToolMode::Highlight => "Highlight",
         ToolMode::TextBox => "Text",
         ToolMode::StickyNote => "Note",
         ToolMode::Redact => "Redact",
         ToolMode::SignPlace => "Sign",
-        ToolMode::FormEdit => "Form",
+        ToolMode::FormEdit => "Forms",
         _ => tool.label(),
     }
 }
 
-fn compact_pill(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<String>,
-    active: bool,
+/// Thin 1px vertical hairline used to separate toolbar clusters.
+fn hairline(theme: &Theme) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .w(px(1.))
+        .h(px(14.))
+        .mx(px(4.))
+        .bg(theme.border)
+        .into_any_element()
+}
+
+/// Visual treatment for a ghost button.
+#[derive(Clone, Copy)]
+struct GhostStyle {
     bg: Hsla,
     hover_bg: Hsla,
-    border: Hsla,
     text: Hsla,
+    hover_text: Hsla,
+    weight: FontWeight,
+}
+
+impl GhostStyle {
+    /// Fully transparent until hovered.
+    fn plain(theme: &Theme, text: Hsla) -> Self {
+        Self {
+            bg: gpui::transparent_black(),
+            hover_bg: theme.bg_hover,
+            text,
+            hover_text: theme.text_primary,
+            weight: FontWeight::MEDIUM,
+        }
+    }
+
+    /// Subtle tinted active state (used for toggles that are "on").
+    fn tinted(bg: Hsla, text: Hsla) -> Self {
+        Self {
+            bg,
+            hover_bg: bg,
+            text,
+            hover_text: text,
+            weight: FontWeight::SEMIBOLD,
+        }
+    }
+
+    /// Ghost when `active` is false, tinted with the brand crimson when true.
+    fn toggle(theme: &Theme, active: bool) -> Self {
+        if active {
+            Self::tinted(theme.brand_soft, theme.brand)
+        } else {
+            Self::plain(theme, theme.text_secondary)
+        }
+    }
+}
+
+/// Borderless ghost button: transparent → hover fill, rounded, compact.
+fn ghost_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<String>,
+    style: GhostStyle,
     action: UiAction,
     dispatch: ActionDispatcher,
-) -> AnyElement {
+) -> gpui::Stateful<gpui::Div> {
     let label_str = label.into();
     div()
         .id(id)
-        .px_1p5()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .gap(px(4.))
+        .px_2()
         .py(px(3.))
-        .rounded(px(5.))
-        .bg(bg)
-        .border_1()
-        .border_color(border)
+        .rounded_md()
+        .bg(style.bg)
         .text_xs()
         .whitespace_nowrap()
-        .font_weight(if active {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .text_color(text)
+        .font_weight(style.weight)
+        .text_color(style.text)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
+        .hover(move |s| s.bg(style.hover_bg).text_color(style.hover_text))
         .on_click(move |_ev, window, cx| {
             dispatch(action.clone(), window, cx);
         })
         .child(label_str)
-        .into_any_element()
 }
 
-fn stepper_button(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<String>,
-    hover_bg: Hsla,
-    text: Hsla,
-    action: UiAction,
-    dispatch: ActionDispatcher,
-) -> AnyElement {
-    let label_str = label.into();
+/// Small status dot.
+fn dot(color: Hsla, size: f32) -> AnyElement {
     div()
-        .id(id)
-        .px_1()
-        .py(px(2.))
-        .rounded(px(4.))
-        .text_xs()
-        .whitespace_nowrap()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(text)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .on_click(move |_ev, window, cx| {
-            dispatch(action.clone(), window, cx);
-        })
-        .child(label_str)
+        .flex_shrink_0()
+        .w(px(size))
+        .h(px(size))
+        .rounded_full()
+        .bg(color)
         .into_any_element()
 }
 
-fn pill_button(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<String>,
-    active: bool,
-    bg: Hsla,
-    hover_bg: Hsla,
-    border: Hsla,
-    text: Hsla,
-    action: UiAction,
-    dispatch: ActionDispatcher,
-) -> AnyElement {
-    let label_str = label.into();
-    div()
-        .id(id)
-        .px(px(8.))
-        .py(px(4.))
-        .rounded(px(6.))
-        .bg(bg)
-        .border_1()
-        .border_color(border)
-        .text_xs()
-        .font_weight(if active {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .text_color(text)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .on_click(move |_ev, window, cx| {
-            dispatch(action.clone(), window, cx);
-        })
-        .child(label_str)
-        .into_any_element()
-}
-
-/// Render the multi-tab bar, compact Acrobat-familiar tool ribbon, and optional inline search bar.
+/// Render the slim brand/tab bar, the borderless tool ribbon, and the optional inline search bar.
 pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElement {
     let theme = state.theme;
-    let active_tab = state.current_tab();
 
-    // -------------------------------------------------------------------------
-    // Row 1: Document Tab Bar
-    // -------------------------------------------------------------------------
+    let mut container = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(render_tab_bar(state, &dispatch))
+        .child(render_ribbon(state, &dispatch));
+
+    if state.modal_form.search_bar_open {
+        container = container.child(render_search_bar(state, &theme, &dispatch));
+    }
+
+    container.into_any_element()
+}
+
+// -----------------------------------------------------------------------------
+// Row 1: Ultra-slim brand & tab bar
+// -----------------------------------------------------------------------------
+
+fn render_brand_mark(theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .gap(px(6.))
+        .pl(px(2.))
+        .child(
+            gpui::img(crate::brand::logo_image())
+                .w(px(18.))
+                .h(px(18.))
+                .rounded(px(4.)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .text_sm()
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .child("fuck"),
+                )
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.brand)
+                        .child("adobe"),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_tab_bar(state: &WorkspaceState, dispatch: &ActionDispatcher) -> AnyElement {
+    let theme = state.theme;
+
     let mut tab_strip = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.))
+        .gap(px(2.))
         .flex_1()
+        .min_w(px(0.))
         .overflow_hidden();
 
-    // App wordmark pill
-    tab_strip = tab_strip.child(
-        div()
-            .px(px(9.))
-            .py(px(3.))
-            .mr(px(4.))
-            .rounded(px(6.))
-            .bg(theme.accent_soft)
-            .border_1()
-            .border_color(theme.accent)
-            .text_xs()
-            .font_weight(FontWeight::BOLD)
-            .text_color(theme.accent)
-            .child("UnbindPDF"),
-    );
-
-    // Open document tabs
     for (idx, tab) in state.tabs.iter().enumerate() {
         let is_active = idx == state.active_tab;
         let has_lock = tab.security.has_any_restrictions();
@@ -207,25 +210,68 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         let select_dispatch = dispatch.clone();
         let close_dispatch = dispatch.clone();
 
-        let mut tab_el = div()
-            .id(("doc-tab", idx))
+        let mut content = div()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(6.))
+            .h_full();
+
+        if has_lock {
+            content = content.child(dot(theme.brand, 6.));
+        } else if has_xfa_or_portfolio {
+            content = content.child(dot(theme.warning, 6.));
+        }
+
+        content = content.child(div().max_w(px(160.)).truncate().child(tab.title.clone()));
+
+        if is_dirty {
+            content = content.child(
+                div()
+                    .text_color(theme.brand)
+                    .font_weight(FontWeight::BOLD)
+                    .child("•"),
+            );
+        }
+
+        content = content.child(
+            div()
+                .id(("doc-tab-close", idx))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(16.))
+                .h(px(16.))
+                .rounded(px(4.))
+                .text_xs()
+                .text_color(if is_active {
+                    theme.text_muted
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |s| s.bg(theme.bg_active).text_color(theme.text_primary))
+                .on_click(move |_ev, window, cx| {
+                    cx.stop_propagation();
+                    close_dispatch(UiAction::CloseTab(idx), window, cx);
+                })
+                .child("×"),
+        );
+
+        let tab_el = div()
+            .id(("doc-tab", idx))
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_shrink_0()
             .h(px(26.))
-            .px(px(9.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(if is_active {
-                theme.border
-            } else {
-                theme.border_subtle
-            })
+            .pl(px(10.))
+            .pr(px(4.))
+            .rounded_md()
             .bg(if is_active {
                 theme.bg_surface
             } else {
-                theme.bg_app
+                gpui::transparent_black()
             })
             .text_xs()
             .font_weight(if is_active {
@@ -236,607 +282,311 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             .text_color(if is_active {
                 theme.text_primary
             } else {
-                theme.text_secondary
+                theme.text_muted
             })
             .cursor_pointer()
             .hover(move |s| {
-                s.bg(if is_active {
-                    theme.bg_surface
+                if is_active {
+                    s
                 } else {
-                    theme.bg_hover
-                })
+                    s.bg(theme.bg_hover).text_color(theme.text_secondary)
+                }
             })
             .on_click(move |_ev, window, cx| {
                 select_dispatch(UiAction::SelectTab(idx), window, cx);
+            })
+            .child(content)
+            .when(is_active, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom(px(0.))
+                        .left(px(8.))
+                        .right(px(8.))
+                        .h(px(2.))
+                        .rounded_full()
+                        .bg(theme.brand),
+                )
             });
-
-        // Status dot: red if locked, amber if XFA/portfolio
-        if has_lock {
-            tab_el = tab_el.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(theme.danger));
-        } else if has_xfa_or_portfolio {
-            tab_el = tab_el.child(div().w(px(6.)).h(px(6.)).rounded_full().bg(theme.warning));
-        }
-
-        // Filename
-        tab_el = tab_el.child(div().max_w(px(160.)).truncate().child(tab.title.clone()));
-
-        // Dirty indicator dot
-        if is_dirty {
-            tab_el = tab_el.child(
-                div()
-                    .text_color(theme.accent)
-                    .font_weight(FontWeight::BOLD)
-                    .child("•"),
-            );
-        }
-
-        // Close × button
-        tab_el = tab_el.child(
-            div()
-                .id(("doc-tab-close", idx))
-                .px(px(3.))
-                .rounded(px(4.))
-                .text_xs()
-                .text_color(theme.text_muted)
-                .hover(move |s| s.bg(theme.bg_active).text_color(theme.text_primary))
-                .on_click(move |_ev, window, cx| {
-                    cx.stop_propagation();
-                    close_dispatch(UiAction::CloseTab(idx), window, cx);
-                })
-                .child("×"),
-        );
 
         tab_strip = tab_strip.child(tab_el);
     }
 
-    // '+' Open button
-    let open_tab_dispatch = dispatch.clone();
+    let open_dispatch = dispatch.clone();
     tab_strip = tab_strip.child(
         div()
             .id("tab-bar-open-btn")
-            .w(px(24.))
-            .h(px(24.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
-            .bg(theme.bg_surface)
-            .border_1()
-            .border_color(theme.border_subtle)
+            .flex_shrink_0()
+            .w(px(22.))
+            .h(px(22.))
+            .rounded_md()
             .text_sm()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.text_secondary)
+            .text_color(theme.text_muted)
             .cursor_pointer()
             .hover(move |s| s.bg(theme.bg_hover).text_color(theme.text_primary))
             .on_click(move |_ev, window, cx| {
-                open_tab_dispatch(UiAction::OpenFileDialog, window, cx);
+                open_dispatch(UiAction::OpenFileDialog, window, cx);
             })
             .child("+"),
     );
 
-    // Right side of Row 1: Command Palette trigger, Theme toggle, Shortcuts '?'
+    // Right side: ⌘K palette trigger, theme toggle, shortcuts help.
     let palette_dispatch = dispatch.clone();
-    let theme_dispatch = dispatch.clone();
-    let help_dispatch = dispatch.clone();
-
-    let tab_bar_right = div()
+    let right = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(6.))
+        .flex_shrink_0()
+        .gap(px(2.))
         .child(
             div()
                 .id("cmd-palette-trigger")
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(6.))
-                .h(px(24.))
-                .px(px(10.))
-                .rounded(px(6.))
+                .gap(px(8.))
+                .h(px(22.))
+                .w(px(180.))
+                .px(px(8.))
+                .mr(px(4.))
+                .rounded_md()
                 .bg(theme.bg_surface)
                 .border_1()
-                .border_color(theme.border)
+                .border_color(theme.border_subtle)
                 .text_xs()
                 .text_color(theme.text_muted)
                 .cursor_pointer()
-                .hover(move |s| s.bg(theme.bg_hover).text_color(theme.text_primary))
+                .hover(move |s| s.border_color(theme.border).text_color(theme.text_secondary))
                 .on_click(move |_ev, window, cx| {
                     palette_dispatch(UiAction::OpenModal(ModalKind::CommandPalette), window, cx);
                 })
                 .child(
                     div()
-                        .px(px(4.))
-                        .py(px(1.))
-                        .rounded(px(3.))
-                        .bg(theme.badge_bg)
-                        .text_color(theme.text_secondary)
                         .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_secondary)
                         .child("⌘K"),
                 )
-                .child("Search commands..."),
+                .child(div().truncate().child("Search commands…")),
         )
-        .child(pill_button(
+        .child(ghost_button(
             "theme-toggle-btn",
-            if theme.is_dark { "Light" } else { "Dark" },
-            false,
-            theme.bg_surface,
-            theme.bg_hover,
-            theme.border_subtle,
-            theme.text_secondary,
+            if theme.is_dark { "◐  Light" } else { "◐  Dark" },
+            GhostStyle::plain(&theme, theme.text_muted),
             UiAction::ToggleTheme,
-            theme_dispatch,
+            dispatch.clone(),
         ))
-        .child(
-            div()
-                .id("shortcuts-help-btn")
-                .w(px(24.))
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .bg(theme.bg_surface)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.text_secondary)
-                .cursor_pointer()
-                .hover(move |s| s.bg(theme.bg_hover).text_color(theme.text_primary))
-                .on_click(move |_ev, window, cx| {
-                    help_dispatch(UiAction::OpenModal(ModalKind::ShortcutsHelp), window, cx);
-                })
-                .child("?"),
-        );
+        .child(ghost_button(
+            "shortcuts-help-btn",
+            "?",
+            GhostStyle::plain(&theme, theme.text_muted),
+            UiAction::OpenModal(ModalKind::ShortcutsHelp),
+            dispatch.clone(),
+        ));
 
-    let row1 = div()
-        .h(px(34.))
+    div()
+        .h(px(32.))
         .w_full()
         .px(px(8.))
         .bg(theme.bg_app)
         .border_b_1()
-        .border_color(theme.border)
+        .border_color(theme.border_subtle)
         .flex()
         .flex_row()
         .items_center()
-        .justify_between()
-        .gap(px(8.))
+        .gap(px(4.))
+        .child(render_brand_mark(&theme))
+        .child(div().flex_shrink_0().w(px(1.)).h(px(14.)).mx(px(8.)).bg(theme.border))
         .child(tab_strip)
-        .child(tab_bar_right);
+        .child(right)
+        .into_any_element()
+}
 
-    // -------------------------------------------------------------------------
-    // Row 2: Compact Action & Tool Ribbon
-    // -------------------------------------------------------------------------
-    let can_undo = active_tab
-        .map(|t| !t.undo_stack.is_empty())
-        .unwrap_or(false);
-    let can_redo = active_tab
-        .map(|t| !t.redo_stack.is_empty())
-        .unwrap_or(false);
-    let is_dirty = active_tab.map(|t| t.doc.dirty).unwrap_or(false);
-    let is_locked = active_tab
-        .map(|t| t.security.has_any_restrictions())
-        .unwrap_or(false);
+// -----------------------------------------------------------------------------
+// Row 2: Borderless ghost-button tool ribbon
+// -----------------------------------------------------------------------------
 
-    // Left cluster: Sidebar toggle, Open, Save, Undo/Redo
+fn render_ribbon(state: &WorkspaceState, dispatch: &ActionDispatcher) -> AnyElement {
+    let theme = state.theme;
+    let active_tab = state.current_tab();
+
+    let can_undo = active_tab.is_some_and(|t| !t.undo_stack.is_empty());
+    let can_redo = active_tab.is_some_and(|t| !t.redo_stack.is_empty());
+    let is_dirty = active_tab.is_some_and(|t| t.doc.dirty);
+    let is_locked = active_tab.is_some_and(|t| t.security.has_any_restrictions());
+    let sign_page = active_tab.map(|t| t.current_page).unwrap_or(0);
+
+    // Left cluster: sidebar toggle, Open, Save, Undo, Redo.
+    let save_btn = ghost_button(
+        "tb-save",
+        "Save",
+        GhostStyle::plain(&theme, theme.text_secondary),
+        UiAction::SaveDocument,
+        dispatch.clone(),
+    );
+    let save_btn = if is_dirty {
+        save_btn.child(dot(theme.brand, 5.))
+    } else {
+        save_btn
+    };
+
+    let history_style = |enabled: bool| {
+        GhostStyle::plain(
+            &theme,
+            if enabled {
+                theme.text_secondary
+            } else {
+                theme.text_muted
+            },
+        )
+    };
+
     let left_cluster = div()
         .flex()
         .flex_row()
         .items_center()
         .flex_shrink_0()
-        .gap_1()
-        .child(compact_pill(
+        .gap(px(1.))
+        .child(ghost_button(
             "tb-sidebar-toggle",
             "◧",
-            state.left_sidebar_open,
-            if state.left_sidebar_open {
-                theme.accent_soft
-            } else {
-                theme.bg_surface_elevated
-            },
-            theme.bg_hover,
-            if state.left_sidebar_open {
-                theme.accent
-            } else {
-                theme.border_subtle
-            },
-            if state.left_sidebar_open {
-                theme.accent
-            } else {
-                theme.text_secondary
-            },
+            GhostStyle::toggle(&theme, state.left_sidebar_open),
             UiAction::ToggleLeftSidebar,
             dispatch.clone(),
         ))
-        .child(compact_pill(
+        .child(hairline(&theme))
+        .child(ghost_button(
             "tb-open",
             "Open",
-            false,
-            theme.bg_surface_elevated,
-            theme.bg_hover,
-            theme.border_subtle,
-            theme.text_primary,
+            GhostStyle::plain(&theme, theme.text_secondary),
             UiAction::OpenFileDialog,
             dispatch.clone(),
         ))
-        .child(compact_pill(
-            "tb-save",
-            "Save",
-            is_dirty,
-            if is_dirty {
-                theme.accent_soft
-            } else {
-                theme.bg_surface_elevated
-            },
-            theme.bg_hover,
-            if is_dirty {
-                theme.accent
-            } else {
-                theme.border_subtle
-            },
-            if is_dirty {
-                theme.accent
-            } else {
-                theme.text_primary
-            },
-            UiAction::SaveDocument,
-            dispatch.clone(),
-        ))
-        .child(compact_pill(
+        .child(save_btn)
+        .child(hairline(&theme))
+        .child(ghost_button(
             "tb-undo",
             "↶",
-            false,
-            theme.bg_surface_elevated,
-            theme.bg_hover,
-            theme.border_subtle,
-            if can_undo {
-                theme.text_primary
-            } else {
-                theme.text_muted
-            },
+            history_style(can_undo),
             UiAction::Undo,
             dispatch.clone(),
         ))
-        .child(compact_pill(
+        .child(ghost_button(
             "tb-redo",
             "↷",
-            false,
-            theme.bg_surface_elevated,
-            theme.bg_hover,
-            theme.border_subtle,
-            if can_redo {
-                theme.text_primary
-            } else {
-                theme.text_muted
-            },
+            history_style(can_redo),
             UiAction::Redo,
             dispatch.clone(),
         ));
 
-    // Center Tool Strip: Select (V), Hand (P), Hi (H), Text (T), Note (N), Redact (R), Sign (S), Form (F)
+    // Center cluster: editing tools with muted single-letter hints.
     let mut tool_strip = div()
         .flex()
         .flex_row()
         .items_center()
         .flex_shrink_0()
-        .gap_0p5()
-        .px_1()
-        .py(px(2.))
-        .rounded(px(7.))
-        .bg(theme.bg_app)
-        .border_1()
-        .border_color(theme.border_subtle);
+        .gap(px(1.));
 
     for (idx, &tool) in RIBBON_TOOLS.iter().enumerate() {
         let is_active = state.tool == tool;
-        let tool_dispatch = dispatch.clone();
+        let style = if is_active {
+            GhostStyle::tinted(theme.brand_soft, theme.brand)
+        } else {
+            GhostStyle::plain(&theme, theme.text_secondary)
+        };
         tool_strip = tool_strip.child(
-            div()
-                .id(("ribbon-tool", idx))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_0p5()
-                .px_1p5()
-                .py(px(2.))
-                .rounded(px(5.))
-                .bg(if is_active {
-                    theme.accent_soft
-                } else {
-                    theme.bg_app
-                })
-                .border_1()
-                .border_color(if is_active {
-                    theme.accent
-                } else {
-                    theme.bg_app
-                })
-                .text_xs()
-                .whitespace_nowrap()
-                .font_weight(if is_active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if is_active {
-                    theme.accent
-                } else {
-                    theme.text_secondary
-                })
-                .cursor_pointer()
-                .hover(move |s| {
-                    s.bg(if is_active {
-                        theme.accent_soft
+            ghost_button(
+                ("ribbon-tool", idx),
+                ribbon_tool_label(tool),
+                style,
+                UiAction::SetTool(tool),
+                dispatch.clone(),
+            )
+            .child(
+                div()
+                    .text_size(px(9.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if is_active {
+                        theme.brand
                     } else {
-                        theme.bg_hover
+                        theme.text_muted
                     })
-                })
-                .on_click(move |_ev, window, cx| {
-                    tool_dispatch(UiAction::SetTool(tool), window, cx);
-                })
-                .child(compact_tool_label(tool))
-                .child(
-                    div()
-                        .px(px(3.))
-                        .py(px(0.5))
-                        .rounded(px(3.))
-                        .bg(if is_active {
-                            theme.accent
-                        } else {
-                            theme.badge_bg
-                        })
-                        .text_color(if is_active {
-                            theme.bg_surface
-                        } else {
-                            theme.text_muted
-                        })
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .child(tool.shortcut()),
-                ),
+                    .opacity(if is_active { 0.75 } else { 1.0 })
+                    .child(tool.shortcut()),
+            ),
         );
     }
 
-    // Right-center Navigation & Zoom
-    let page_count = active_tab.map(|t| t.page_infos.len()).unwrap_or(0);
-    let current_page_num = active_tab
-        .map(|t| {
-            if page_count == 0 {
-                0
-            } else {
-                t.current_page + 1
-            }
-        })
-        .unwrap_or(0);
-    let zoom_pct = active_tab
-        .map(|t| (t.zoom * 100.0).round() as i32)
-        .unwrap_or(100);
-    let view_mode = active_tab
-        .map(|t| t.view_mode)
-        .unwrap_or(ViewMode::Continuous);
+    // Right cluster: Find | Unlock, Nuke, Merge, Sign | inspector toggle.
+    let unlock_style = if is_locked {
+        GhostStyle {
+            bg: theme.warning_soft,
+            hover_bg: theme.warning_soft,
+            text: theme.warning,
+            hover_text: theme.text_primary,
+            weight: FontWeight::SEMIBOLD,
+        }
+    } else {
+        GhostStyle::plain(&theme, theme.text_secondary)
+    };
 
-    let nav_zoom_cluster = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .flex_shrink_0()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_0p5()
-                .px_0p5()
-                .py(px(1.))
-                .rounded(px(5.))
-                .bg(theme.bg_surface_elevated)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .child(stepper_button(
-                    "tb-prev-page",
-                    "<",
-                    theme.bg_hover,
-                    theme.text_secondary,
-                    UiAction::PrevPage,
-                    dispatch.clone(),
-                ))
-                .child(
-                    div()
-                        .px(px(2.))
-                        .text_xs()
-                        .whitespace_nowrap()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .child(format!("{current_page_num}/{page_count}")),
-                )
-                .child(stepper_button(
-                    "tb-next-page",
-                    ">",
-                    theme.bg_hover,
-                    theme.text_secondary,
-                    UiAction::NextPage,
-                    dispatch.clone(),
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_0p5()
-                .px_0p5()
-                .py(px(1.))
-                .rounded(px(5.))
-                .bg(theme.bg_surface_elevated)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .child(stepper_button(
-                    "tb-zoom-out",
-                    "-",
-                    theme.bg_hover,
-                    theme.text_secondary,
-                    UiAction::ZoomOut,
-                    dispatch.clone(),
-                ))
-                .child(stepper_button(
-                    "tb-zoom-reset",
-                    format!("{zoom_pct}%"),
-                    theme.bg_hover,
-                    theme.text_primary,
-                    UiAction::ZoomReset,
-                    dispatch.clone(),
-                ))
-                .child(stepper_button(
-                    "tb-zoom-in",
-                    "+",
-                    theme.bg_hover,
-                    theme.text_secondary,
-                    UiAction::ZoomIn,
-                    dispatch.clone(),
-                )),
-        )
-        .child(compact_pill(
-            "tb-zoom-fit",
-            "Fit",
-            false,
-            theme.bg_surface_elevated,
-            theme.bg_hover,
-            theme.border_subtle,
-            theme.text_secondary,
-            UiAction::ZoomFitWidth,
-            dispatch.clone(),
-        ))
-        .child(compact_pill(
-            "tb-view-mode",
-            view_mode_label(view_mode),
-            false,
-            theme.bg_surface_elevated,
-            theme.bg_hover,
-            theme.border_subtle,
-            theme.text_secondary,
-            UiAction::SetViewMode(next_view_mode(view_mode)),
-            dispatch.clone(),
-        ))
-        .child(compact_pill(
-            "tb-reading-mode",
-            reading_mode_label(state.reading_mode),
-            state.reading_mode != ReadingMode::Normal,
-            if state.reading_mode != ReadingMode::Normal {
-                theme.accent_soft
-            } else {
-                theme.bg_surface_elevated
-            },
-            theme.bg_hover,
-            if state.reading_mode != ReadingMode::Normal {
-                theme.accent
-            } else {
-                theme.border_subtle
-            },
-            if state.reading_mode != ReadingMode::Normal {
-                theme.accent
-            } else {
-                theme.text_secondary
-            },
-            UiAction::SetReadingMode(next_reading_mode(state.reading_mode)),
-            dispatch.clone(),
-        ))
-        .child(compact_pill(
-            "tb-find-toggle",
-            "⌘F",
-            state.modal_form.search_bar_open,
-            if state.modal_form.search_bar_open {
-                theme.accent_soft
-            } else {
-                theme.bg_surface_elevated
-            },
-            theme.bg_hover,
-            if state.modal_form.search_bar_open {
-                theme.accent
-            } else {
-                theme.border_subtle
-            },
-            if state.modal_form.search_bar_open {
-                theme.accent
-            } else {
-                theme.text_secondary
-            },
-            UiAction::ToggleSearchBar,
-            dispatch.clone(),
-        ));
+    let nuke_style = GhostStyle {
+        bg: theme.brand_soft,
+        hover_bg: theme.brand,
+        text: theme.brand,
+        hover_text: gpui::white(),
+        weight: FontWeight::SEMIBOLD,
+    };
 
-    // Far-right Power Actions: Unlock, Nuke (crimson), Merge, Sign, Inspector toggle
-    let sign_page = active_tab.map(|t| t.current_page).unwrap_or(0);
-    let nuke_dispatch = dispatch.clone();
+    let sign_style = GhostStyle {
+        bg: theme.accent_soft,
+        hover_bg: theme.accent_soft,
+        text: theme.accent,
+        hover_text: theme.text_primary,
+        weight: FontWeight::SEMIBOLD,
+    };
+
     let power_cluster = div()
         .flex()
         .flex_row()
         .items_center()
         .flex_shrink_0()
-        .gap_1()
-        .child(compact_pill(
+        .gap(px(4.))
+        .child(ghost_button(
+            "tb-find-toggle",
+            "⌘F  Find",
+            GhostStyle::toggle(&theme, state.modal_form.search_bar_open),
+            UiAction::ToggleSearchBar,
+            dispatch.clone(),
+        ))
+        .child(hairline(&theme))
+        .child(ghost_button(
             "tb-power-unlock",
             "Unlock",
-            is_locked,
-            if is_locked {
-                theme.warning_soft
-            } else {
-                theme.bg_surface_elevated
-            },
-            theme.bg_hover,
-            if is_locked {
-                theme.warning
-            } else {
-                theme.border
-            },
-            if is_locked {
-                theme.warning
-            } else {
-                theme.text_primary
-            },
+            unlock_style,
             UiAction::StripAllLocks,
             dispatch.clone(),
         ))
-        .child(
-            div()
-                .id("tb-power-nuke")
-                .px_1p5()
-                .py(px(3.))
-                .rounded(px(5.))
-                .bg(theme.danger_soft)
-                .border_1()
-                .border_color(theme.danger)
-                .text_xs()
-                .whitespace_nowrap()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.danger)
-                .cursor_pointer()
-                .hover(move |s| s.bg(theme.danger).text_color(theme.bg_surface))
-                .on_click(move |_ev, window, cx| {
-                    nuke_dispatch(UiAction::OpenModal(ModalKind::NukeConfirm), window, cx);
-                })
-                .child("Nuke"),
-        )
-        .child(compact_pill(
+        .child(ghost_button(
+            "tb-power-nuke",
+            "Nuke",
+            nuke_style,
+            UiAction::OpenModal(ModalKind::NukeConfirm),
+            dispatch.clone(),
+        ))
+        .child(ghost_button(
             "tb-power-merge",
             "Merge",
-            false,
-            theme.bg_surface_elevated,
-            theme.bg_hover,
-            theme.border,
-            theme.text_primary,
+            GhostStyle::plain(&theme, theme.text_secondary),
             UiAction::OpenModal(ModalKind::MergeQueue),
             dispatch.clone(),
         ))
-        .child(compact_pill(
+        .child(ghost_button(
             "tb-power-sign",
             "Sign",
-            true,
-            theme.accent_soft,
-            theme.bg_hover,
-            theme.accent,
-            theme.accent,
+            sign_style,
             UiAction::OpenModal(ModalKind::SignDocument {
                 target_field: None,
                 target_page: sign_page,
@@ -844,34 +594,19 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
             }),
             dispatch.clone(),
         ))
-        .child(compact_pill(
+        .child(hairline(&theme))
+        .child(ghost_button(
             "tb-inspector-toggle",
             "◨",
-            state.right_inspector_open,
-            if state.right_inspector_open {
-                theme.accent_soft
-            } else {
-                theme.bg_surface_elevated
-            },
-            theme.bg_hover,
-            if state.right_inspector_open {
-                theme.accent
-            } else {
-                theme.border_subtle
-            },
-            if state.right_inspector_open {
-                theme.accent
-            } else {
-                theme.text_secondary
-            },
+            GhostStyle::toggle(&theme, state.right_inspector_open),
             UiAction::ToggleRightInspector,
             dispatch.clone(),
         ));
 
-    let row2 = div()
-        .h(px(38.))
+    div()
+        .h(px(34.))
         .w_full()
-        .px_2()
+        .px(px(8.))
         .bg(theme.bg_surface)
         .border_b_1()
         .border_color(theme.border)
@@ -879,131 +614,194 @@ pub fn render_toolbar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         .flex_row()
         .items_center()
         .justify_between()
-        .gap_1()
+        .gap(px(8.))
         .overflow_hidden()
         .child(left_cluster)
         .child(tool_strip)
-        .child(nav_zoom_cluster)
-        .child(power_cluster);
+        .child(power_cluster)
+        .into_any_element()
+}
 
-    let mut container = div().w_full().flex().flex_col().child(row1).child(row2);
+// -----------------------------------------------------------------------------
+// Row 3: Inline search bar
+// -----------------------------------------------------------------------------
 
-    // -------------------------------------------------------------------------
-    // Optional Row 3: Inline Search Bar
-    // -------------------------------------------------------------------------
-    if state.modal_form.search_bar_open {
-        let query = &state.modal_form.search_input;
-        let match_label = match active_tab {
-            Some(tab) if !tab.search_matches.is_empty() => {
-                let current = (tab.active_match_index + 1).min(tab.search_matches.len());
-                format!("{current} / {}", tab.search_matches.len())
-            }
-            Some(_) if !query.is_empty() => "No matches".to_string(),
-            _ => "Type to search...".to_string(),
-        };
+fn render_search_bar(
+    state: &WorkspaceState,
+    theme: &Theme,
+    dispatch: &ActionDispatcher,
+) -> AnyElement {
+    let active_tab = state.current_tab();
+    let query = &state.modal_form.search_input;
+    let match_label = match active_tab {
+        Some(tab) if !tab.search_matches.is_empty() => {
+            let current = (tab.active_match_index + 1).min(tab.search_matches.len());
+            format!("{current} of {}", tab.search_matches.len())
+        }
+        Some(_) if !query.is_empty() => "No matches".to_string(),
+        _ => String::new(),
+    };
 
-        let search_row = div()
-            .h(px(34.))
-            .w_full()
-            .px(px(12.))
-            .bg(theme.bg_surface_elevated)
-            .border_b_1()
-            .border_color(theme.border)
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_secondary)
-                            .child("Find:"),
-                    )
-                    .child(
-                        div()
-                            .w(px(280.))
-                            .h(px(24.))
-                            .px(px(8.))
-                            .rounded(px(5.))
-                            .bg(theme.bg_app)
-                            .border_1()
-                            .border_color(theme.accent)
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .text_xs()
-                            .text_color(if query.is_empty() {
-                                theme.text_muted
-                            } else {
-                                theme.text_primary
-                            })
-                            .child(if query.is_empty() {
-                                "Search text in document...".to_string()
-                            } else {
-                                format!("{query}|")
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text_muted)
-                            .child(match_label),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(pill_button(
-                        "search-prev-btn",
-                        "Prev",
-                        false,
-                        theme.bg_surface,
-                        theme.bg_hover,
-                        theme.border_subtle,
-                        theme.text_primary,
-                        UiAction::PrevSearchMatch,
-                        dispatch.clone(),
-                    ))
-                    .child(pill_button(
-                        "search-next-btn",
-                        "Next",
-                        false,
-                        theme.bg_surface,
-                        theme.bg_hover,
-                        theme.border_subtle,
-                        theme.text_primary,
-                        UiAction::NextSearchMatch,
-                        dispatch.clone(),
-                    ))
-                    .child(pill_button(
-                        "search-close-btn",
-                        "Close (Esc)",
-                        false,
-                        theme.bg_surface,
-                        theme.bg_hover,
-                        theme.border_subtle,
-                        theme.text_secondary,
-                        UiAction::ToggleSearchBar,
-                        dispatch.clone(),
-                    )),
-            );
+    let query_field = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .w(px(300.))
+        .h(px(22.))
+        .px(px(8.))
+        .rounded_md()
+        .bg(theme.bg_app)
+        .border_1()
+        .border_color(theme.border)
+        .text_xs()
+        .child(div().text_color(theme.text_muted).child("⌕"))
+        .child(
+            div()
+                .flex_1()
+                .truncate()
+                .text_color(if query.is_empty() {
+                    theme.text_muted
+                } else {
+                    theme.text_primary
+                })
+                .child(if query.is_empty() {
+                    "Find in document…".to_string()
+                } else {
+                    format!("{query}▏")
+                }),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(theme.text_muted)
+                .child(match_label),
+        );
 
-        container = container.child(search_row);
-    }
+    div()
+        .h(px(30.))
+        .w_full()
+        .px(px(10.))
+        .bg(theme.bg_surface_elevated)
+        .border_b_1()
+        .border_color(theme.border)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.))
+        .child(query_field)
+        .child(ghost_button(
+            "search-prev-btn",
+            "↑",
+            GhostStyle::plain(theme, theme.text_secondary),
+            UiAction::PrevSearchMatch,
+            dispatch.clone(),
+        ))
+        .child(ghost_button(
+            "search-next-btn",
+            "↓",
+            GhostStyle::plain(theme, theme.text_secondary),
+            UiAction::NextSearchMatch,
+            dispatch.clone(),
+        ))
+        .child(div().flex_1())
+        .child(ghost_button(
+            "search-close-btn",
+            "×",
+            GhostStyle::plain(theme, theme.text_muted),
+            UiAction::ToggleSearchBar,
+            dispatch.clone(),
+        ))
+        .into_any_element()
+}
 
-    container.into_any_element()
+// -----------------------------------------------------------------------------
+// Slim contextual smart banners
+// -----------------------------------------------------------------------------
+
+struct BannerSpec {
+    id: &'static str,
+    accent: Hsla,
+    tag: &'static str,
+    message: String,
+    action_label: &'static str,
+    action: UiAction,
+    dismiss_key: &'static str,
+    dismiss_id: &'static str,
+}
+
+fn render_banner(spec: BannerSpec, theme: &Theme, dispatch: &ActionDispatcher) -> AnyElement {
+    let action_dispatch = dispatch.clone();
+    let dismiss_dispatch = dispatch.clone();
+    let accent = spec.accent;
+    let action = spec.action;
+    let dismiss_action = UiAction::DismissBanner(spec.dismiss_key.to_string());
+
+    div()
+        .h(px(30.))
+        .w_full()
+        .bg(theme.bg_surface_elevated)
+        .border_b_1()
+        .border_color(theme.border_subtle)
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(div().flex_shrink_0().w(px(3.)).h_full().bg(accent))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .h_full()
+                .px_3()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(accent)
+                        .child(spec.tag),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_xs()
+                        .text_color(theme.text_secondary)
+                        .child(spec.message),
+                )
+                .child(
+                    div()
+                        .id(spec.id)
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .py(px(2.))
+                        .rounded_md()
+                        .bg(accent)
+                        .text_xs()
+                        .whitespace_nowrap()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::white())
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.88))
+                        .on_click(move |_ev, window, cx| {
+                            action_dispatch(action.clone(), window, cx);
+                        })
+                        .child(spec.action_label),
+                )
+                .child(ghost_button(
+                    spec.dismiss_id,
+                    "×",
+                    GhostStyle::plain(theme, theme.text_muted),
+                    dismiss_action,
+                    dismiss_dispatch,
+                )),
+        )
+        .into_any_element()
 }
 
 /// Render dismissible 1-click contextual smart banners for Security Locks, XFA XML, and PDF Portfolios.
@@ -1013,12 +811,9 @@ pub fn render_smart_banners(state: &WorkspaceState, dispatch: ActionDispatcher) 
     };
 
     let theme = state.theme;
-    let mut banners = div().w_full().flex().flex_col();
-    let mut any_banner = false;
+    let mut specs: Vec<BannerSpec> = Vec::new();
 
-    // 1. Security Lock Banner
     if tab.security.has_any_restrictions() && !tab.dismissed_lock_banner {
-        any_banner = true;
         let mut reasons: Vec<String> = Vec::new();
         if tab.security.is_encrypted || tab.security.has_owner_restrictions {
             reasons.push("Owner encryption".to_string());
@@ -1040,269 +835,66 @@ pub fn render_smart_banners(state: &WorkspaceState, dispatch: ActionDispatcher) 
         }
         if tab.security.readonly_form_fields > 0 {
             reasons.push(format!(
-                "{} ReadOnly field(s)",
+                "{} read-only field(s)",
                 tab.security.readonly_form_fields
             ));
         }
-        let detail = if reasons.is_empty() {
+        let message = if reasons.is_empty() {
             "Document restrictions active".to_string()
         } else {
             reasons.join(" · ")
         };
-
-        let strip_dispatch = dispatch.clone();
-        let dismiss_dispatch = dispatch.clone();
-
-        banners = banners.child(
-            div()
-                .w_full()
-                .px(px(12.))
-                .py(px(7.))
-                .bg(theme.danger_soft)
-                .border_b_1()
-                .border_color(theme.danger)
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(4.))
-                                .bg(theme.danger)
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.bg_surface)
-                                .child("LOCKED"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .child(format!("Security restrictions detected: {detail}")),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .id("banner-strip-locks-btn")
-                                .px(px(10.))
-                                .py(px(4.))
-                                .rounded(px(6.))
-                                .bg(theme.danger)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.bg_surface)
-                                .cursor_pointer()
-                                .on_click(move |_ev, window, cx| {
-                                    strip_dispatch(UiAction::StripAllLocks, window, cx);
-                                })
-                                .child("Strip All Locks Now"),
-                        )
-                        .child(pill_button(
-                            "banner-dismiss-lock",
-                            "Dismiss",
-                            false,
-                            theme.bg_surface,
-                            theme.bg_hover,
-                            theme.border_subtle,
-                            theme.text_secondary,
-                            UiAction::DismissBanner("lock".to_string()),
-                            dismiss_dispatch,
-                        )),
-                ),
-        );
+        specs.push(BannerSpec {
+            id: "banner-strip-locks-btn",
+            accent: theme.brand,
+            tag: "Locked",
+            message,
+            action_label: "Strip All Locks",
+            action: UiAction::StripAllLocks,
+            dismiss_key: "lock",
+            dismiss_id: "banner-dismiss-lock",
+        });
     }
 
-    // 2. XFA XML Banner
     if tab.xfa.is_xfa && !tab.dismissed_xfa_banner {
-        any_banner = true;
-        let xfa_dispatch = dispatch.clone();
-        let dismiss_dispatch = dispatch.clone();
-
-        banners = banners.child(
-            div()
-                .w_full()
-                .px(px(12.))
-                .py(px(7.))
-                .bg(theme.warning_soft)
-                .border_b_1()
-                .border_color(theme.warning)
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(4.))
-                                .bg(theme.warning)
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.bg_app)
-                                .child("XFA XML"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .child(format!(
-                                    "Adobe XFA XML form detected ({} fields) — convert to a clean standard PDF",
-                                    tab.xfa.field_count
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .id("banner-convert-xfa-btn")
-                                .px(px(10.))
-                                .py(px(4.))
-                                .rounded(px(6.))
-                                .bg(theme.warning)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.bg_app)
-                                .cursor_pointer()
-                                .on_click(move |_ev, window, cx| {
-                                    xfa_dispatch(UiAction::ExecuteXfaConvert, window, cx);
-                                })
-                                .child("Convert XFA to Standard PDF"),
-                        )
-                        .child(pill_button(
-                            "banner-dismiss-xfa",
-                            "Dismiss",
-                            false,
-                            theme.bg_surface,
-                            theme.bg_hover,
-                            theme.border_subtle,
-                            theme.text_secondary,
-                            UiAction::DismissBanner("xfa".to_string()),
-                            dismiss_dispatch,
-                        )),
-                ),
-        );
+        specs.push(BannerSpec {
+            id: "banner-convert-xfa-btn",
+            accent: theme.warning,
+            tag: "XFA",
+            message: format!(
+                "Adobe XFA form ({} fields) — convert to a clean standard PDF",
+                tab.xfa.field_count
+            ),
+            action_label: "Convert XFA",
+            action: UiAction::ExecuteXfaConvert,
+            dismiss_key: "xfa",
+            dismiss_id: "banner-dismiss-xfa",
+        });
     }
 
-    // 3. PDF Portfolio Banner
     if tab.portfolio.is_portfolio && !tab.dismissed_portfolio_banner {
-        any_banner = true;
-        let portfolio_dispatch = dispatch.clone();
-        let dismiss_dispatch = dispatch.clone();
-
-        banners = banners.child(
-            div()
-                .w_full()
-                .px(px(12.))
-                .py(px(7.))
-                .bg(theme.warning_soft)
-                .border_b_1()
-                .border_color(theme.warning)
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .px(px(6.))
-                                .py(px(2.))
-                                .rounded(px(4.))
-                                .bg(theme.warning)
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.bg_app)
-                                .child("PORTFOLIO"),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .child(format!(
-                                    "PDF Portfolio detected ({} embedded files)",
-                                    tab.portfolio.embedded_files.len()
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .id("banner-flatten-portfolio-btn")
-                                .px(px(10.))
-                                .py(px(4.))
-                                .rounded(px(6.))
-                                .bg(theme.warning)
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.bg_app)
-                                .cursor_pointer()
-                                .on_click(move |_ev, window, cx| {
-                                    portfolio_dispatch(
-                                        UiAction::ExecuteFlattenPortfolio,
-                                        window,
-                                        cx,
-                                    );
-                                })
-                                .child("Flatten Portfolio"),
-                        )
-                        .child(pill_button(
-                            "banner-dismiss-portfolio",
-                            "Dismiss",
-                            false,
-                            theme.bg_surface,
-                            theme.bg_hover,
-                            theme.border_subtle,
-                            theme.text_secondary,
-                            UiAction::DismissBanner("portfolio".to_string()),
-                            dismiss_dispatch,
-                        )),
-                ),
-        );
+        specs.push(BannerSpec {
+            id: "banner-flatten-portfolio-btn",
+            accent: theme.warning,
+            tag: "Portfolio",
+            message: format!(
+                "PDF Portfolio with {} embedded files",
+                tab.portfolio.embedded_files.len()
+            ),
+            action_label: "Flatten Portfolio",
+            action: UiAction::ExecuteFlattenPortfolio,
+            dismiss_key: "portfolio",
+            dismiss_id: "banner-dismiss-portfolio",
+        });
     }
 
-    if !any_banner {
+    if specs.is_empty() {
         return div().into_any_element();
     }
 
+    let mut banners = div().w_full().flex().flex_col();
+    for spec in specs {
+        banners = banners.child(render_banner(spec, &theme, &dispatch));
+    }
     banners.into_any_element()
 }
