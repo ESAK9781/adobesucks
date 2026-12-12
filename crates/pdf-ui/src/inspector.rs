@@ -8,18 +8,18 @@ use gpui::{
 };
 use pdf_engine::{AnnotationInfo, AnnotationKind, FormFieldInfo, FormFieldKind};
 
-/// Render the right Properties, Form Fields & Metadata inspector (~276px).
+/// Render the slim right Properties, Form Fields & Info inspector (`236px`) for fuckadobe.
 pub fn render_inspector(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElement {
     let theme = state.theme;
     let tab = state.current_tab();
     let field_count = tab.map(|t| t.form_fields.len()).unwrap_or(0);
 
-    let header_tabs = render_segmented_tabs(state.inspector_tab, field_count, theme, &dispatch);
+    let header_tabs = render_underline_tabs(state.inspector_tab, field_count, theme, &dispatch);
 
     let body: AnyElement = match tab {
         None => render_empty_state(
             "No Document Open",
-            "Open a PDF to inspect properties, form fields, health diagnostics, and metadata.",
+            "Open a PDF in fuckadobe to inspect properties, forms, and document info.",
             theme,
         ),
         Some(doc_tab) => match state.inspector_tab {
@@ -30,76 +30,70 @@ pub fn render_inspector(state: &WorkspaceState, dispatch: ActionDispatcher) -> A
     };
 
     div()
-        .w(px(276.0))
+        .w(px(236.0))
         .h_full()
         .flex()
         .flex_col()
         .flex_shrink_0()
         .bg(theme.bg_surface)
         .border_l_1()
-        .border_color(theme.border)
+        .border_color(theme.border_subtle)
         .text_color(theme.text_primary)
         .child(header_tabs)
         .child(body)
         .into_any_element()
 }
 
-fn render_segmented_tabs(
+fn render_underline_tabs(
     active: InspectorTab,
     field_count: usize,
     theme: Theme,
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
     let forms_badge =
-        (field_count > 0).then(|| (field_count.to_string(), theme.badge_bg, theme.text_secondary));
+        (field_count > 0).then(|| (field_count.to_string(), theme.badge_bg, theme.text_muted));
 
     div()
         .w_full()
-        .p(px(6.0))
+        .h(px(32.0))
+        .px(px(4.0))
+        .flex_shrink_0()
         .border_b_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(2.0))
-                .p(px(2.0))
-                .rounded_md()
-                .bg(theme.bg_app)
-                .child(render_tab_button(
-                    "inspector-tab-properties",
-                    "Inspect",
-                    InspectorTab::Properties,
-                    active == InspectorTab::Properties,
-                    None,
-                    theme,
-                    dispatch,
-                ))
-                .child(render_tab_button(
-                    "inspector-tab-forms",
-                    "Forms",
-                    InspectorTab::FormFields,
-                    active == InspectorTab::FormFields,
-                    forms_badge,
-                    theme,
-                    dispatch,
-                ))
-                .child(render_tab_button(
-                    "inspector-tab-metadata",
-                    "Info",
-                    InspectorTab::Metadata,
-                    active == InspectorTab::Metadata,
-                    None,
-                    theme,
-                    dispatch,
-                )),
-        )
+        .border_color(theme.border_subtle)
+        .flex()
+        .flex_row()
+        .items_stretch()
+        .child(render_tab_item(
+            "inspector-tab-properties",
+            "Inspect",
+            InspectorTab::Properties,
+            active == InspectorTab::Properties,
+            None,
+            theme,
+            dispatch,
+        ))
+        .child(render_tab_item(
+            "inspector-tab-forms",
+            "Forms",
+            InspectorTab::FormFields,
+            active == InspectorTab::FormFields,
+            forms_badge,
+            theme,
+            dispatch,
+        ))
+        .child(render_tab_item(
+            "inspector-tab-metadata",
+            "Info",
+            InspectorTab::Metadata,
+            active == InspectorTab::Metadata,
+            None,
+            theme,
+            dispatch,
+        ))
         .into_any_element()
 }
 
-fn render_tab_button(
+fn render_tab_item(
     id: &'static str,
     label: &'static str,
     tab_kind: InspectorTab,
@@ -109,25 +103,40 @@ fn render_tab_button(
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
     let dispatch = dispatch.clone();
-    let mut btn = div()
-        .id(id)
-        .flex_1()
-        .min_w(px(0.0))
-        .py(px(5.0))
-        .px(px(4.0))
-        .rounded_sm()
+    let mut row = div()
         .flex()
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(4.0))
+        .gap(px(3.5))
+        .child(label);
+
+    if let Some((text, bg_color, fg_color)) = badge {
+        row = row.child(
+            div()
+                .px(px(4.0))
+                .py(px(0.5))
+                .rounded_full()
+                .bg(bg_color)
+                .text_color(fg_color)
+                .text_size(px(9.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text),
+        );
+    }
+
+    let mut btn = div()
+        .id(id)
+        .relative()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .px(px(3.0))
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
         .text_size(px(11.0))
-        .bg(if is_active {
-            theme.bg_surface_elevated
-        } else {
-            gpui::transparent_black()
-        })
         .text_color(if is_active {
             theme.text_primary
         } else {
@@ -148,19 +157,18 @@ fn render_tab_button(
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             dispatch(UiAction::SetInspectorTab(tab_kind), window, cx);
         })
-        .child(label);
+        .child(row);
 
-    if let Some((text, bg_color, fg_color)) = badge {
+    if is_active {
         btn = btn.child(
             div()
-                .px(px(5.0))
-                .py(px(0.5))
-                .rounded_full()
-                .bg(bg_color)
-                .text_color(fg_color)
-                .text_size(px(9.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(text),
+                .absolute()
+                .bottom_0()
+                .left(px(6.0))
+                .right(px(6.0))
+                .h(px(2.0))
+                .rounded_t_full()
+                .bg(theme.brand),
         );
     }
 
@@ -208,7 +216,7 @@ fn render_selected_annotation(
 
     let current_swatch = rgb_f32_to_hsla(annot.color);
     let preset_swatches: [[f32; 3]; 5] = [
-        [1.0, 0.88, 0.25], // Yellow
+        [1.0, 0.88, 0.25],  // Yellow
         [0.22, 0.74, 0.49], // Green
         [0.23, 0.51, 0.96], // Blue
         [0.94, 0.27, 0.27], // Red
@@ -220,10 +228,10 @@ fn render_selected_annotation(
         .flex_1()
         .w_full()
         .overflow_y_scroll()
-        .p(px(10.0))
+        .p(px(8.0))
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(8.0))
         .child(
             div()
                 .flex()
@@ -236,11 +244,11 @@ fn render_selected_annotation(
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(5.0))
                         .child(render_pill(kind_label.to_string(), kind_bg, kind_fg))
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(10.5))
                                 .text_color(theme.text_muted)
                                 .child(format!("Page {}", annot.page_index + 1)),
                         ),
@@ -248,8 +256,8 @@ fn render_selected_annotation(
                 .child(
                     div()
                         .id("inspector-clear-annot-selection")
-                        .px(px(6.0))
-                        .py(px(2.0))
+                        .px(px(5.0))
+                        .py(px(1.5))
                         .rounded_sm()
                         .text_xs()
                         .text_color(theme.text_muted)
@@ -264,24 +272,24 @@ fn render_selected_annotation(
         .child(
             div()
                 .w_full()
-                .p(px(10.0))
+                .p(px(8.0))
                 .rounded_md()
                 .bg(theme.bg_surface_elevated)
                 .border_1()
                 .border_color(theme.border_subtle)
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(7.0))
                 .child(render_section_label("CONTENTS", theme))
                 .child(
                     div()
                         .w_full()
-                        .p(px(8.0))
+                        .p(px(7.0))
                         .rounded_sm()
                         .bg(theme.bg_app)
                         .border_1()
                         .border_color(theme.border_subtle)
-                        .text_xs()
+                        .text_size(px(11.0))
                         .text_color(if annot.contents.as_deref().is_some_and(|c| !c.is_empty()) {
                             theme.text_primary
                         } else {
@@ -319,18 +327,18 @@ fn render_selected_annotation(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(5.0))
+                        .gap(px(4.0))
                         .child(render_section_label("COLOR", theme))
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(6.0))
+                                .gap(px(5.0))
                                 .child(
                                     div()
-                                        .w(px(22.0))
-                                        .h(px(22.0))
+                                        .w(px(20.0))
+                                        .h(px(20.0))
                                         .rounded_sm()
                                         .bg(current_swatch)
                                         .border_1()
@@ -338,12 +346,12 @@ fn render_selected_annotation(
                                 )
                                 .children(preset_swatches.into_iter().map(|c| {
                                     div()
-                                        .w(px(16.0))
-                                        .h(px(16.0))
+                                        .w(px(15.0))
+                                        .h(px(15.0))
                                         .rounded_full()
                                         .bg(rgb_f32_to_hsla(c))
                                         .border_1()
-                                        .border_color(theme.border)
+                                        .border_color(theme.border_subtle)
                                 })),
                         ),
                 ),
@@ -352,18 +360,18 @@ fn render_selected_annotation(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.0))
+                .gap(px(5.0))
                 .child(
                     div()
                         .id("inspector-annot-jump")
                         .w_full()
-                        .py(px(6.0))
-                        .px(px(10.0))
+                        .h(px(28.0))
+                        .px(px(8.0))
                         .rounded_md()
                         .bg(theme.bg_surface_elevated)
                         .border_1()
-                        .border_color(theme.border)
-                        .text_xs()
+                        .border_color(theme.border_subtle)
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .flex()
@@ -380,13 +388,13 @@ fn render_selected_annotation(
                     div()
                         .id("inspector-annot-delete")
                         .w_full()
-                        .py(px(6.0))
-                        .px(px(10.0))
+                        .h(px(28.0))
+                        .px(px(8.0))
                         .rounded_md()
                         .bg(theme.danger_soft)
                         .border_1()
                         .border_color(theme.danger)
-                        .text_xs()
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.danger)
                         .flex()
@@ -413,12 +421,12 @@ fn render_selected_annotation(
             div()
                 .id("inspector-burn-redactions")
                 .w_full()
-                .py(px(8.0))
-                .px(px(10.0))
+                .h(px(30.0))
+                .px(px(8.0))
                 .rounded_md()
                 .bg(theme.danger)
                 .text_color(rgb(0xFFFFFF))
-                .text_xs()
+                .text_size(px(11.0))
                 .font_weight(FontWeight::BOLD)
                 .flex()
                 .items_center()
@@ -428,7 +436,7 @@ fn render_selected_annotation(
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     dispatch_redact(UiAction::ExecuteApplyRedactions, window, cx);
                 })
-                .child("Burn In All Redactions"),
+                .child("Burn In Redactions"),
         );
     }
 
@@ -499,23 +507,23 @@ fn render_selected_field(
 
     let mut card = div()
         .w_full()
-        .p(px(10.0))
+        .p(px(8.0))
         .rounded_md()
         .bg(theme.bg_surface_elevated)
         .border_1()
         .border_color(theme.border_subtle)
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(7.0))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(3.0))
+                .gap(px(2.0))
                 .child(render_section_label("FIELD NAME", theme))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(field.name.clone()),
@@ -527,14 +535,14 @@ fn render_selected_field(
             &format!("Page {}", field.page_index + 1),
             theme,
         ))
-        .child(render_prop_row("Current Value", &value_display, theme));
+        .child(render_prop_row("Value", &value_display, theme));
 
     if let Some(tooltip) = field.tooltip.as_deref().filter(|t| !t.is_empty()) {
         card = card.child(render_prop_row("Tooltip", tooltip, theme));
     }
 
     if !field.options.is_empty() {
-        let mut opts_col = div().flex().flex_col().gap(px(3.0));
+        let mut opts_col = div().flex().flex_col().gap(px(2.5));
         for (idx, opt) in field.options.iter().enumerate() {
             let is_selected = field.value.as_deref() == Some(opt.as_str());
             let dispatch_opt = dispatch.clone();
@@ -547,8 +555,8 @@ fn render_selected_field(
                         "inspector-field-opt-{idx}"
                     ))))
                     .w_full()
-                    .px(px(8.0))
-                    .py(px(4.0))
+                    .px(px(7.0))
+                    .py(px(3.5))
                     .rounded_sm()
                     .bg(if is_selected {
                         theme.accent_soft
@@ -561,7 +569,7 @@ fn render_selected_field(
                     } else {
                         theme.border_subtle
                     })
-                    .text_xs()
+                    .text_size(px(11.0))
                     .text_color(if is_selected {
                         theme.accent
                     } else {
@@ -593,7 +601,7 @@ fn render_selected_field(
         );
     }
 
-    let mut actions = div().flex().flex_col().gap(px(6.0));
+    let mut actions = div().flex().flex_col().gap(px(5.0));
 
     match field.kind {
         FormFieldKind::Checkbox | FormFieldKind::Radio => {
@@ -604,12 +612,12 @@ fn render_selected_field(
                 div()
                     .id("inspector-field-toggle")
                     .w_full()
-                    .py(px(7.0))
-                    .px(px(10.0))
+                    .h(px(28.0))
+                    .px(px(8.0))
                     .rounded_md()
                     .bg(theme.accent)
                     .text_color(rgb(0xFFFFFF))
-                    .text_xs()
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex()
                     .items_center()
@@ -641,12 +649,12 @@ fn render_selected_field(
                 div()
                     .id("inspector-field-sign")
                     .w_full()
-                    .py(px(7.0))
-                    .px(px(10.0))
+                    .h(px(28.0))
+                    .px(px(8.0))
                     .rounded_md()
                     .bg(theme.accent)
                     .text_color(rgb(0xFFFFFF))
-                    .text_xs()
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::BOLD)
                     .flex()
                     .items_center()
@@ -679,13 +687,13 @@ fn render_selected_field(
             div()
                 .id("inspector-field-clear-val")
                 .w_full()
-                .py(px(6.0))
-                .px(px(10.0))
+                .h(px(28.0))
+                .px(px(8.0))
                 .rounded_md()
                 .bg(theme.bg_surface_elevated)
                 .border_1()
-                .border_color(theme.border)
-                .text_xs()
+                .border_color(theme.border_subtle)
+                .text_size(px(11.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_secondary)
                 .flex()
@@ -722,13 +730,13 @@ fn render_selected_field(
         div()
             .id("inspector-field-jump")
             .w_full()
-            .py(px(6.0))
-            .px(px(10.0))
+            .h(px(28.0))
+            .px(px(8.0))
             .rounded_md()
             .bg(theme.bg_surface_elevated)
             .border_1()
-            .border_color(theme.border)
-            .text_xs()
+            .border_color(theme.border_subtle)
+            .text_size(px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_primary)
             .flex()
@@ -747,10 +755,10 @@ fn render_selected_field(
         .flex_1()
         .w_full()
         .overflow_y_scroll()
-        .p(px(10.0))
+        .p(px(8.0))
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .gap(px(8.0))
         .child(
             div()
                 .flex()
@@ -762,8 +770,8 @@ fn render_selected_field(
                 .child(
                     div()
                         .id("inspector-clear-field-selection")
-                        .px(px(6.0))
-                        .py(px(2.0))
+                        .px(px(5.0))
+                        .py(px(1.5))
                         .rounded_sm()
                         .text_xs()
                         .text_color(theme.text_muted)
@@ -809,6 +817,7 @@ fn render_document_health_dashboard(
         .iter()
         .filter(|f| f.kind == FormFieldKind::Signature && !f.is_signed)
         .count();
+    let total_fields = editable_count + signed_count + unsigned_count;
 
     let dispatch_xfa = dispatch.clone();
     let dispatch_flatten = dispatch.clone();
@@ -818,273 +827,293 @@ fn render_document_health_dashboard(
     let dispatch_bates = dispatch.clone();
     let dispatch_redact = dispatch.clone();
 
-    let mut health_card = div()
+    let fields_pill: AnyElement = if total_fields == 0 {
+        render_pill("None".to_string(), theme.badge_bg, theme.text_muted)
+    } else if unsigned_count > 0 {
+        render_pill(
+            format!("{total_fields} · {unsigned_count} unsigned"),
+            theme.accent_soft,
+            theme.accent,
+        )
+    } else if signed_count > 0 {
+        render_pill(
+            format!("{total_fields} · {signed_count} signed"),
+            theme.success_soft,
+            theme.success,
+        )
+    } else {
+        render_pill(
+            format!("{editable_count} editable"),
+            theme.badge_bg,
+            theme.text_secondary,
+        )
+    };
+
+    let health_card = div()
         .w_full()
-        .p(px(10.0))
+        .p(px(8.0))
         .rounded_md()
         .bg(theme.bg_surface_elevated)
         .border_1()
         .border_color(theme.border_subtle)
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .child(render_section_label("DOCUMENT HEALTH", theme))
-        // Security Row
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.text_secondary)
-                        .child("Security"),
-                )
-                .child(if has_locks {
-                    render_pill("Locked / Restricted".to_string(), theme.danger_soft, theme.danger)
-                } else {
-                    render_pill("Unrestricted".to_string(), theme.success_soft, theme.success)
-                }),
-        )
-        // XFA Row
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.text_secondary)
-                        .child("XFA Form"),
-                )
-                .child(if is_xfa {
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(render_pill(
-                            if tab.xfa.is_dynamic_xfa {
-                                "Dynamic XFA".to_string()
-                            } else {
-                                "Static XFA".to_string()
-                            },
-                            theme.warning_soft,
-                            theme.warning,
-                        ))
-                        .child(
-                            div()
-                                .id("inspector-quick-xfa-convert")
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded_sm()
-                                .bg(theme.warning)
-                                .text_color(rgb(0x111317))
-                                .text_size(px(10.0))
-                                .font_weight(FontWeight::BOLD)
-                                .cursor_pointer()
-                                .hover(move |s| s.opacity(0.9))
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    dispatch_xfa(UiAction::ExecuteXfaConvert, window, cx);
-                                })
-                                .child("Convert"),
-                        )
-                        .into_any_element()
-                } else {
-                    render_pill("Standard PDF".to_string(), theme.badge_bg, theme.text_muted)
-                }),
-        )
-        // Portfolio Row
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.text_secondary)
-                        .child("Portfolio"),
-                )
-                .child(if is_portfolio {
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(render_pill(
-                            format!("{} files", tab.portfolio.embedded_files.len()),
-                            theme.warning_soft,
-                            theme.warning,
-                        ))
-                        .child(
-                            div()
-                                .id("inspector-quick-flatten-portfolio")
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded_sm()
-                                .bg(theme.warning)
-                                .text_color(rgb(0x111317))
-                                .text_size(px(10.0))
-                                .font_weight(FontWeight::BOLD)
-                                .cursor_pointer()
-                                .hover(move |s| s.opacity(0.9))
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    dispatch_flatten(UiAction::ExecuteFlattenPortfolio, window, cx);
-                                })
-                                .child("Flatten"),
-                        )
-                        .into_any_element()
-                } else {
-                    render_pill("None".to_string(), theme.badge_bg, theme.text_muted)
-                }),
-        );
-
-    // Form Fields Summary
-    health_card = health_card.child(
-        div()
-            .pt(px(6.0))
-            .border_t_1()
-            .border_color(theme.border_subtle)
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .child(render_section_label("FORM FIELDS", theme))
-            .child(
+        // Security
+        .child(render_health_row(
+            "Security",
+            if has_locks {
+                render_pill("Locked".to_string(), theme.brand_soft, theme.brand)
+            } else {
+                render_pill("Unrestricted".to_string(), theme.success_soft, theme.success)
+            },
+            theme,
+        ))
+        // XFA
+        .child(render_health_row(
+            "XFA",
+            if is_xfa {
                 div()
-                    .text_xs()
-                    .text_color(theme.text_secondary)
-                    .child(format!(
-                        "{editable_count} editable · {signed_count} signed · {unsigned_count} unsigned"
-                    )),
-            ),
-    );
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(render_pill(
+                        if tab.xfa.is_dynamic_xfa {
+                            "Dynamic".to_string()
+                        } else {
+                            "Static".to_string()
+                        },
+                        theme.warning_soft,
+                        theme.warning,
+                    ))
+                    .child(
+                        div()
+                            .id("inspector-quick-xfa-convert")
+                            .px(px(5.0))
+                            .py(px(1.5))
+                            .rounded_sm()
+                            .bg(theme.warning)
+                            .text_color(rgb(0x111317))
+                            .text_size(px(9.5))
+                            .font_weight(FontWeight::BOLD)
+                            .cursor_pointer()
+                            .hover(move |s| s.opacity(0.9))
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                dispatch_xfa(UiAction::ExecuteXfaConvert, window, cx);
+                            })
+                            .child("Convert"),
+                    )
+                    .into_any_element()
+            } else {
+                render_pill("Standard".to_string(), theme.badge_bg, theme.text_muted)
+            },
+            theme,
+        ))
+        // Portfolio
+        .child(render_health_row(
+            "Portfolio",
+            if is_portfolio {
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(render_pill(
+                        format!("{} files", tab.portfolio.embedded_files.len()),
+                        theme.warning_soft,
+                        theme.warning,
+                    ))
+                    .child(
+                        div()
+                            .id("inspector-quick-flatten-portfolio")
+                            .px(px(5.0))
+                            .py(px(1.5))
+                            .rounded_sm()
+                            .bg(theme.warning)
+                            .text_color(rgb(0x111317))
+                            .text_size(px(9.5))
+                            .font_weight(FontWeight::BOLD)
+                            .cursor_pointer()
+                            .hover(move |s| s.opacity(0.9))
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                dispatch_flatten(UiAction::ExecuteFlattenPortfolio, window, cx);
+                            })
+                            .child("Flatten"),
+                    )
+                    .into_any_element()
+            } else {
+                render_pill("None".to_string(), theme.badge_bg, theme.text_muted)
+            },
+            theme,
+        ))
+        // Fields
+        .child(render_health_row("Fields", fields_pill, theme));
 
-    let mut power_actions = div()
+    let mut action_rows = div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(6.0))
-        .child(render_section_label("QUICK POWER ACTIONS", theme))
-        .child(render_power_button(
+        .gap(px(2.0))
+        .child(render_action_row(
             "inspector-power-nuke",
-            "Nuke PDF (Reset & Restore Fields)",
-            "Rasterize cleanly & restore editable fields",
-            theme.accent_soft,
-            theme.accent,
-            theme.accent,
+            "Nuke PDF",
+            theme.brand,
+            theme.text_primary,
+            Some(theme.brand_soft),
+            Some(("Reset".to_string(), theme.brand_soft, theme.brand)),
             theme,
             move |w, cx| dispatch_nuke(UiAction::OpenModal(ModalKind::NukeConfirm), w, cx),
         ))
-        .child(render_power_button(
+        .child(render_action_row(
             "inspector-power-strip",
             "Strip All Locks",
             if has_locks {
-                "Remove encryption, DocMDP, UR3 & readonly bits"
+                theme.brand
             } else {
-                "Run lock & restriction cleanup"
+                theme.text_muted
             },
             if has_locks {
-                theme.danger_soft
-            } else {
-                theme.bg_surface_elevated
-            },
-            if has_locks {
-                theme.danger
-            } else {
-                theme.border_subtle
-            },
-            if has_locks {
-                theme.danger
+                theme.brand
             } else {
                 theme.text_primary
             },
+            has_locks.then_some(theme.brand_soft),
+            has_locks.then(|| ("Locked".to_string(), theme.brand, rgb(0xFFFFFF).into())),
             theme,
             move |w, cx| dispatch_strip(UiAction::StripAllLocks, w, cx),
         ))
-        .child(render_power_button(
+        .child(render_action_row(
             "inspector-power-watermark",
             "Add Watermark",
-            "Stamp diagonal text watermark across pages",
-            theme.bg_surface_elevated,
-            theme.border_subtle,
+            theme.accent,
             theme.text_primary,
+            None,
+            None,
             theme,
             move |w, cx| dispatch_watermark(UiAction::OpenModal(ModalKind::Watermark), w, cx),
         ))
-        .child(render_power_button(
+        .child(render_action_row(
             "inspector-power-bates",
             "Bates Numbering",
-            "Stamp sequential Bates IDs on every page",
-            theme.bg_surface_elevated,
-            theme.border_subtle,
+            theme.text_muted,
             theme.text_primary,
+            None,
+            None,
             theme,
             move |w, cx| dispatch_bates(UiAction::OpenModal(ModalKind::BatesNumbering), w, cx),
         ));
 
     if redaction_count > 0 {
-        power_actions = power_actions.child(render_power_button(
+        action_rows = action_rows.child(render_action_row(
             "inspector-power-redactions",
-            "Apply Redactions",
-            if redaction_count == 1 {
-                "Permanently burn in 1 pending redaction"
-            } else {
-                "Permanently burn in pending redactions"
-            },
-            theme.danger_soft,
+            "Burn In Redactions",
             theme.danger,
             theme.danger,
+            Some(theme.danger_soft),
+            Some((
+                redaction_count.to_string(),
+                theme.danger,
+                rgb(0xFFFFFF).into(),
+            )),
             theme,
             move |w, cx| dispatch_redact(UiAction::ExecuteApplyRedactions, w, cx),
         ));
     }
+
+    let power_actions = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(render_section_label("QUICK ACTIONS", theme))
+        .child(action_rows);
 
     div()
         .id("inspector-health-scroll")
         .flex_1()
         .w_full()
         .overflow_y_scroll()
-        .p(px(10.0))
+        .p(px(8.0))
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap(px(10.0))
         .child(health_card)
         .child(power_actions)
         .into_any_element()
 }
 
+fn render_health_row(label: &'static str, right: AnyElement, theme: Theme) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(theme.text_secondary)
+                .child(label),
+        )
+        .child(right)
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
-fn render_power_button(
+fn render_action_row(
     id: &'static str,
-    title: &'static str,
-    subtitle: &'static str,
-    bg: Hsla,
-    border: Hsla,
-    title_color: Hsla,
+    label: &'static str,
+    dot_color: Hsla,
+    label_color: Hsla,
+    tint_bg: Option<Hsla>,
+    right_badge: Option<(String, Hsla, Hsla)>,
     theme: Theme,
     on_press: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    let base_bg = tint_bg.unwrap_or_else(gpui::transparent_black);
+    let mut right = div()
+        .flex_shrink_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(5.0));
+
+    if let Some((text, badge_bg, badge_fg)) = right_badge {
+        right = right.child(
+            div()
+                .px(px(5.0))
+                .py(px(0.5))
+                .rounded_full()
+                .bg(badge_bg)
+                .text_color(badge_fg)
+                .text_size(px(9.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text),
+        );
+    }
+
+    right = right.child(
+        div()
+            .text_size(px(12.0))
+            .text_color(theme.text_muted)
+            .child("›"),
+    );
+
     div()
         .id(id)
         .w_full()
-        .px(px(10.0))
-        .py(px(8.0))
+        .h(px(30.0))
+        .px_2()
         .rounded_md()
-        .bg(bg)
-        .border_1()
-        .border_color(border)
+        .bg(base_bg)
         .flex()
-        .flex_col()
-        .gap(px(2.0))
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
         .cursor_pointer()
         .hover(move |s| s.bg(theme.bg_hover))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -1092,17 +1121,36 @@ fn render_power_button(
         })
         .child(
             div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(title_color)
-                .child(title),
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(7.0))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .rounded_full()
+                        .bg(dot_color),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(11.5))
+                        .font_weight(if tint_bg.is_some() {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(label_color)
+                        .child(label),
+                ),
         )
-        .child(
-            div()
-                .text_size(px(10.5))
-                .text_color(theme.text_muted)
-                .child(subtitle),
-        )
+        .child(right)
         .into_any_element()
 }
 
@@ -1118,7 +1166,7 @@ fn render_form_fields_tab(
     if tab.form_fields.is_empty() {
         return render_empty_state(
             "No Form Fields",
-            "This PDF does not contain interactive AcroForm fields or signature blocks.",
+            "This PDF has no interactive AcroForm fields or signature blocks.",
             theme,
         );
     }
@@ -1144,14 +1192,14 @@ fn render_form_fields_tab(
         .flex_1()
         .w_full()
         .overflow_y_scroll()
-        .p(px(10.0))
+        .p(px(8.0))
         .flex()
         .flex_col()
-        .gap(px(12.0));
+        .gap(px(10.0));
 
     // Group 1: Unsigned Signature Blocks
     if !unsigned_sigs.is_empty() {
-        let mut group = div().flex().flex_col().gap(px(6.0)).child(
+        let mut group = div().flex().flex_col().gap(px(5.0)).child(
             div()
                 .flex()
                 .flex_row()
@@ -1177,7 +1225,7 @@ fn render_form_fields_tab(
             group = group.child(
                 div()
                     .w_full()
-                    .p(px(8.0))
+                    .p(px(7.0))
                     .rounded_md()
                     .bg(if is_selected {
                         theme.accent_soft
@@ -1194,7 +1242,7 @@ fn render_form_fields_tab(
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .gap(px(6.0))
+                    .gap(px(5.0))
                     .child(
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
@@ -1204,7 +1252,7 @@ fn render_form_fields_tab(
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(px(1.5))
                             .cursor_pointer()
                             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 dispatch_select(UiAction::GoToPage(page_index), window, cx);
@@ -1217,14 +1265,14 @@ fn render_form_fields_tab(
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(field.name.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.0))
+                                    .text_size(px(9.5))
                                     .text_color(theme.text_muted)
                                     .child(format!("Page {} · Unsigned", page_index + 1)),
                             ),
@@ -1235,12 +1283,12 @@ fn render_form_fields_tab(
                                 "inspector-unsigned-sig-btn-{idx}"
                             ))))
                             .flex_shrink_0()
-                            .px(px(8.0))
-                            .py(px(4.0))
+                            .px(px(7.0))
+                            .py(px(3.5))
                             .rounded_sm()
                             .bg(theme.accent)
                             .text_color(rgb(0xFFFFFF))
-                            .text_size(px(10.5))
+                            .text_size(px(10.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .hover(move |s| s.bg(theme.accent_hover))
@@ -1265,7 +1313,7 @@ fn render_form_fields_tab(
 
     // Group 2: Signed Signatures
     if !signed_sigs.is_empty() {
-        let mut group = div().flex().flex_col().gap(px(6.0)).child(
+        let mut group = div().flex().flex_col().gap(px(5.0)).child(
             div()
                 .flex()
                 .flex_row()
@@ -1291,7 +1339,7 @@ fn render_form_fields_tab(
                         "inspector-signed-sig-row-{idx}"
                     ))))
                     .w_full()
-                    .p(px(8.0))
+                    .p(px(7.0))
                     .rounded_md()
                     .bg(if is_selected {
                         theme.accent_soft
@@ -1308,7 +1356,7 @@ fn render_form_fields_tab(
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .gap(px(6.0))
+                    .gap(px(5.0))
                     .cursor_pointer()
                     .hover(move |s| s.bg(theme.bg_hover))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -1325,18 +1373,18 @@ fn render_form_fields_tab(
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(px(1.5))
                             .child(
                                 div()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(field.name.clone()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.0))
+                                    .text_size(px(9.5))
                                     .text_color(theme.text_muted)
                                     .child(format!("Page {}", page_index + 1)),
                             ),
@@ -1354,13 +1402,13 @@ fn render_form_fields_tab(
 
     // Group 3: Editable Form Fields
     if !editable_fields.is_empty() {
-        let mut group = div().flex().flex_col().gap(px(6.0)).child(
+        let mut group = div().flex().flex_col().gap(px(5.0)).child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(render_section_label("EDITABLE FORM FIELDS", theme))
+                .child(render_section_label("EDITABLE FIELDS", theme))
                 .child(render_pill(
                     editable_fields.len().to_string(),
                     theme.badge_bg,
@@ -1397,7 +1445,7 @@ fn render_form_fields_tab(
                         "inspector-editable-field-row-{idx}"
                     ))))
                     .w_full()
-                    .p(px(8.0))
+                    .p(px(7.0))
                     .rounded_md()
                     .bg(if is_selected {
                         theme.accent_soft
@@ -1412,7 +1460,7 @@ fn render_form_fields_tab(
                     })
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap(px(3.0))
                     .cursor_pointer()
                     .hover(move |s| s.bg(theme.bg_hover))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -1430,13 +1478,13 @@ fn render_form_fields_tab(
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .gap(px(6.0))
+                            .gap(px(5.0))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
                                     .child(field.name.clone()),
@@ -1450,20 +1498,20 @@ fn render_form_fields_tab(
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .gap(px(6.0))
+                            .gap(px(5.0))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .truncate()
-                                    .text_size(px(10.5))
+                                    .text_size(px(10.0))
                                     .text_color(theme.text_secondary)
                                     .child(value_preview),
                             )
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(10.0))
+                                    .text_size(px(9.5))
                                     .text_color(theme.text_muted)
                                     .child(if field.is_readonly {
                                         format!("P{} · RO", page_index + 1)
@@ -1529,11 +1577,11 @@ fn render_metadata_tab(tab: &DocumentTab, theme: Theme) -> AnyElement {
         .flex_1()
         .w_full()
         .overflow_y_scroll()
-        .p(px(10.0))
+        .p(px(8.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .child(render_section_label("DOCUMENT METADATA", theme))
+        .gap(px(6.0))
+        .child(render_section_label("DOCUMENT INFO", theme))
         .child(
             div()
                 .w_full()
@@ -1547,24 +1595,24 @@ fn render_metadata_tab(tab: &DocumentTab, theme: Theme) -> AnyElement {
                 .children(rows.into_iter().enumerate().map(|(i, (k, v))| {
                     let mut row = div()
                         .w_full()
-                        .px(px(10.0))
-                        .py(px(7.0))
+                        .px(px(8.0))
+                        .py(px(5.5))
                         .flex()
                         .flex_col()
-                        .gap(px(2.0));
+                        .gap(px(1.5));
                     if i > 0 {
                         row = row.border_t_1().border_color(theme.border_subtle);
                     }
                     row.child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(9.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_muted)
                             .child(k),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.0))
                             .text_color(if v == "—" {
                                 theme.text_muted
                             } else {
@@ -1606,7 +1654,7 @@ fn field_kind_badge(kind: &FormFieldKind, theme: Theme) -> (&'static str, Hsla, 
         FormFieldKind::Radio => ("Radio", theme.success_soft, theme.success),
         FormFieldKind::Dropdown => ("Dropdown", theme.warning_soft, theme.warning),
         FormFieldKind::ListBox => ("List", theme.warning_soft, theme.warning),
-        FormFieldKind::Signature => ("Signature", theme.danger_soft, theme.danger),
+        FormFieldKind::Signature => ("Signature", theme.brand_soft, theme.brand),
         FormFieldKind::Button => ("Button", theme.badge_bg, theme.text_secondary),
         FormFieldKind::Unknown(_) => ("Field", theme.badge_bg, theme.text_secondary),
     }
@@ -1624,7 +1672,7 @@ fn rgb_f32_to_hsla(c: [f32; 3]) -> Hsla {
 
 fn render_section_label(label: &'static str, theme: Theme) -> AnyElement {
     div()
-        .text_size(px(10.0))
+        .text_size(px(9.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.text_muted)
         .child(label)
@@ -1638,8 +1686,8 @@ fn render_prop_row(label: &'static str, value: &str, theme: Theme) -> AnyElement
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
-        .text_xs()
+        .gap(px(6.0))
+        .text_size(px(11.0))
         .child(
             div()
                 .flex_shrink_0()
@@ -1661,12 +1709,12 @@ fn render_prop_row(label: &'static str, value: &str, theme: Theme) -> AnyElement
 fn render_pill(label: String, bg: Hsla, fg: Hsla) -> AnyElement {
     div()
         .flex_shrink_0()
-        .px(px(6.0))
-        .py(px(1.5))
+        .px(px(5.0))
+        .py(px(1.0))
         .rounded_full()
         .bg(bg)
         .text_color(fg)
-        .text_size(px(10.0))
+        .text_size(px(9.5))
         .font_weight(FontWeight::SEMIBOLD)
         .child(label)
         .into_any_element()
@@ -1676,22 +1724,22 @@ fn render_empty_state(title: &'static str, detail: &'static str, theme: Theme) -
     div()
         .flex_1()
         .w_full()
-        .p(px(16.0))
+        .p(px(14.0))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(6.0))
+        .gap(px(5.0))
         .child(
             div()
-                .text_xs()
+                .text_size(px(11.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_secondary)
                 .child(title),
         )
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(10.5))
                 .text_color(theme.text_muted)
                 .text_center()
                 .child(detail),
