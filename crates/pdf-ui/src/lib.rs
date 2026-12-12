@@ -22,7 +22,7 @@ use gpui::{
 };
 use pdf_engine::{FormFieldKind, PdfDocument, PdfRect};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Default)]
@@ -51,6 +51,39 @@ const ZOOM_STEPS: &[f32] = &[
     0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0,
 ];
 
+/// Decode a macOS `file://...` URL (including percent-encoded bytes like `%20`) into a `PathBuf`.
+fn parse_file_url(url: &str) -> Option<PathBuf> {
+    let raw = if let Some(rest) = url.strip_prefix("file://localhost") {
+        rest
+    } else if let Some(rest) = url.strip_prefix("file://") {
+        rest
+    } else if url.starts_with('/') {
+        url
+    } else {
+        return None;
+    };
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            )
+        {
+            decoded.push(((hi << 4) | lo) as u8);
+            i += 3;
+            continue;
+        }
+        decoded.push(bytes[i]);
+        i += 1;
+    }
+    let path_str = String::from_utf8(decoded).ok()?;
+    Some(PathBuf::from(path_str))
+}
+
 /// Launch the fuckadobe desktop app. Blocks until the app quits.
 pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
     let app = gpui_platform::application();
@@ -60,6 +93,22 @@ pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
     // draw normally on macOS. Not used elsewhere, where headless means "draw nothing".
     #[cfg(target_os = "macos")]
     let app = if opts.background { app.with_windowing(gpui::WindowingRequest::Headless) } else { app };
+
+    // Capture macOS Finder "Open With -> fuckadobe" / double-click file URLs both on cold
+    // launch and while the app is already running.
+    let pending_urls: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+    {
+        let pending_urls = pending_urls.clone();
+        app.on_open_urls(move |urls| {
+            if let Ok(mut queue) = pending_urls.lock() {
+                for url in urls {
+                    if let Some(path) = parse_file_url(&url) {
+                        queue.push(path);
+                    }
+                }
+            }
+        });
+    }
 
     app.run(move |cx: &mut App| {
         if opts.background {
@@ -82,11 +131,12 @@ pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
         };
         let background = opts.background;
         let launch = opts.clone();
+        let pending_urls = pending_urls.clone();
         cx.open_window(window_opts, move |window, cx| {
             if background {
                 platform::order_windows_background();
             }
-            cx.new(|cx| UnbindPdfApp::new(launch, window, cx))
+            cx.new(|cx| UnbindPdfApp::new(launch, pending_urls, window, cx))
         })
         .detach_and_log_err(cx);
 
@@ -120,7 +170,12 @@ impl Focusable for UnbindPdfApp {
 }
 
 impl UnbindPdfApp {
-    pub fn new(launch_opts: LaunchOptions, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        launch_opts: LaunchOptions,
+        pending_urls: Arc<Mutex<Vec<PathBuf>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let viewport = window.viewport_size();
@@ -134,8 +189,11 @@ impl UnbindPdfApp {
             render_pending: false,
         };
 
-        // Open CLI files and pre-render so the very first frame shows crisp pages.
-        let files = this.launch_opts.files.clone();
+        // Open CLI files + any Finder "Open With" URLs delivered before window creation.
+        let mut files = this.launch_opts.files.clone();
+        if let Ok(mut queue) = pending_urls.lock() {
+            files.extend(queue.drain(..));
+        }
         for path in files {
             this.open_path(&path, cx);
         }
@@ -143,6 +201,35 @@ impl UnbindPdfApp {
             this.state.active_tab = 0;
         }
         this.prerender_active(8);
+
+        // Watch for subsequent Finder "Open With -> fuckadobe" events while running.
+        if !this.launch_opts.background {
+            let pending = pending_urls.clone();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                    let incoming: Vec<PathBuf> = pending
+                        .lock()
+                        .map(|mut q| q.drain(..).collect())
+                        .unwrap_or_default();
+                    if incoming.is_empty() {
+                        continue;
+                    }
+                    let alive = this.update(cx, |app, cx| {
+                        for path in incoming {
+                            app.open_path(&path, cx);
+                        }
+                        app.prerender_active(8);
+                        cx.activate(true);
+                        cx.notify();
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
 
         if let Some(path) = this.launch_opts.screenshot_path.clone() {
             this.schedule_screenshot(path, window, cx);
