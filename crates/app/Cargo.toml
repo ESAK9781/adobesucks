@@ -1,10 +1,10 @@
 [package]
-name = "unbindpdf"
+name = "fuckadobe"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "unbindpdf"
+name = "fuckadobe"
 path = "src/main.rs"
 
 [dependencies]

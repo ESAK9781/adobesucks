@@ -1812,6 +1812,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "fuckadobe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "env_logger",
+ "image",
+ "log",
+ "pdf-engine",
+ "pdf-sign",
+ "pdf-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6234,22 +6250,6 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "unbindpdf"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "env_logger",
- "image",
- "log",
- "pdf-engine",
- "pdf-sign",
- "pdf-ui",
- "serde",
- "serde_json",
 ]
 
 [[package]]
