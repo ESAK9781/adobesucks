@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "unbindpdf",
-    about = "Lightweight Rust GPUI PDF Editor & Adobe-Restriction Destroyer"
+    name = "fuckadobe",
+    about = "fuckadobe — Fast Native Rust GPUI PDF Editor & Adobe-Restriction Destroyer"
 )]
 pub struct Cli {
     /// Files to open in the GUI (when no subcommand is given)
@@ -650,7 +650,7 @@ pub fn run_command(cmd: Commands) -> Result<()> {
                     out_path.display()
                 );
                 bail!(
-                    "Direct PKCS#12 signing backend is not yet wired into this build; use `unbindpdf certs` to inspect certificates."
+                    "Direct PKCS#12 signing backend is not yet wired into this build; use `fuckadobe certs` to inspect certificates."
                 );
             } else {
                 println!(
