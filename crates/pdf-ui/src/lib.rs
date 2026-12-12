@@ -51,7 +51,7 @@ const ZOOM_STEPS: &[f32] = &[
     0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0,
 ];
 
-/// Launch the UnbindPDF desktop app. Blocks until the app quits.
+/// Launch the fuckadobe desktop app. Blocks until the app quits.
 pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
     let app = gpui_platform::application();
     // On macOS GPUI applies its own activation policy before the run loop and again in
@@ -73,7 +73,7 @@ pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
         let window_opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("UnbindPDF".into()),
+                title: Some(crate::brand::APP_NAME.into()),
                 ..Default::default()
             }),
             focus: !opts.background,
@@ -442,7 +442,7 @@ impl UnbindPdfApp {
                     "locked" => (fixtures::make_locked_pdf(), "Sample – Locked.pdf"),
                     "xfa" => (fixtures::make_xfa_pdf(), "Sample – XFA Form.pdf"),
                     "portfolio" => (fixtures::make_portfolio_pdf(), "Sample – Portfolio.pdf"),
-                    _ => (fixtures::make_simple_pdf("UnbindPDF Sample", 4), "Sample – Document.pdf"),
+                    _ => (fixtures::make_simple_pdf("fuckadobe Sample", 4), "Sample – Document.pdf"),
                 };
                 match bytes.map_err(anyhow::Error::from).and_then(|b| self.open_bytes_as_tab(b, title.into(), None)) {
                     Ok(()) => self.toast(ToastKind::Info, format!("Opened {title}"), None, cx),

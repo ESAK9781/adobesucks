@@ -296,7 +296,7 @@ fn render_document(
         .items_center()
         .gap(px(PAGE_GAP_PX))
         .p(px(CANVAS_PADDING_PX))
-        .pb(px(CANVAS_PADDING_PX + 56.0));
+        .pb(px(HUD_SCROLL_CLEARANCE_PX));
     if let Some(handle) = scroll {
         stack = stack.track_scroll(handle);
     }
@@ -473,7 +473,16 @@ fn render_page(
         .into_any_element()
 }
 
-fn pill_button(
+/// Height of the floating bottom HUD pill.
+const HUD_HEIGHT_PX: f32 = 32.0;
+/// Bottom padding under the page stack so the floating HUD never covers page content.
+const HUD_SCROLL_CLEARANCE_PX: f32 = 64.0;
+
+fn hud_divider(theme: &Theme) -> gpui::Div {
+    div().flex_none().w(px(1.0)).h(px(14.0)).mx(px(2.0)).bg(theme.border_subtle)
+}
+
+fn hud_button(
     theme: &Theme,
     id: &'static str,
     label: &'static str,
@@ -483,11 +492,16 @@ fn pill_button(
     let hover_bg = theme.bg_hover;
     let mut b = div()
         .id(id)
-        .px(px(8.0))
-        .py(px(3.0))
-        .rounded_md()
+        .flex_none()
+        .min_w(px(22.0))
+        .h(px(22.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
         .text_sm()
-        .text_color(if enabled { theme.text_primary } else { theme.text_muted })
+        .text_color(if enabled { theme.text_secondary } else { theme.text_muted.opacity(0.5) })
         .child(label);
     if enabled {
         b = b.cursor_pointer().hover(move |s| s.bg(hover_bg)).on_click(on_click);
@@ -495,65 +509,136 @@ fn pill_button(
     b.into_any_element()
 }
 
+/// A compact segmented toggle; the active segment gets a soft raised background.
+fn hud_segment(
+    theme: &Theme,
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    on_click: impl Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let hover_bg = theme.bg_hover;
+    let mut seg = div()
+        .id(id)
+        .flex_none()
+        .h(px(20.0))
+        .px(px(7.0))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .text_xs()
+        .cursor_pointer()
+        .on_click(on_click);
+    if active {
+        seg = seg
+            .bg(theme.bg_active)
+            .text_color(theme.text_primary)
+            .font_weight(FontWeight::MEDIUM);
+    } else {
+        seg = seg.text_color(theme.text_muted).hover(move |s| s.bg(hover_bg));
+    }
+    seg.child(label).into_any_element()
+}
+
 fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: ActionDispatcher) -> AnyElement {
     let theme = &state.theme;
     let count = tab.page_infos.len();
     let cur = if count == 0 { 0 } else { tab.current_page.min(count - 1) + 1 };
-    let divider = || div().w(px(1.0)).h(px(16.0)).bg(theme.border);
+    let hover_bg = theme.bg_hover;
+    let d = &dispatch;
+
+    let view_modes = [
+        ("hud-view-scroll", "Scroll", ViewMode::Continuous),
+        ("hud-view-page", "Page", ViewMode::SinglePage),
+        ("hud-view-2up", "2-Up", ViewMode::FacingTwoUp),
+    ];
+    let reading_modes = [
+        ("hud-read-day", "Day", ReadingMode::Normal),
+        ("hud-read-sepia", "Sepia", ReadingMode::Sepia),
+        ("hud-read-night", "Night", ReadingMode::NightInvert),
+    ];
 
     div()
         .absolute()
-        .bottom(px(18.0))
+        .bottom(px(16.0))
         .left_0()
         .right_0()
         .flex()
         .justify_center()
         .child(
             div()
+                .id("canvas-hud")
                 .flex()
                 .flex_row()
+                .flex_none()
                 .items_center()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(5.0))
+                .gap(px(2.0))
+                .h(px(HUD_HEIGHT_PX))
+                .px(px(5.0))
                 .rounded_full()
                 .bg(theme.bg_surface_elevated)
                 .border_1()
                 .border_color(theme.border)
                 .shadow_lg()
-                .child(pill_button(theme, "pill-prev", "‹", cur > 1, on_click_dispatch(&dispatch, UiAction::PrevPage)))
+                // Page stepper
+                .child(hud_button(theme, "hud-prev", "‹", cur > 1, on_click_dispatch(d, UiAction::PrevPage)))
                 .child(
                     div()
-                        .text_sm()
-                        .text_color(theme.text_primary)
+                        .flex_none()
+                        .px(px(2.0))
+                        .text_xs()
                         .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_primary)
                         .child(format!("{cur} / {count}")),
                 )
-                .child(pill_button(theme, "pill-next", "›", cur < count, on_click_dispatch(&dispatch, UiAction::NextPage)))
-                .child(divider())
-                .child(pill_button(theme, "pill-zoom-out", "−", tab.zoom > MIN_ZOOM, on_click_dispatch(&dispatch, UiAction::ZoomOut)))
+                .child(hud_button(theme, "hud-next", "›", cur < count, on_click_dispatch(d, UiAction::NextPage)))
+                .child(hud_divider(theme))
+                // Zoom stepper
+                .child(hud_button(theme, "hud-zoom-out", "−", tab.zoom > MIN_ZOOM, on_click_dispatch(d, UiAction::ZoomOut)))
                 .child(
                     div()
-                        .id("pill-zoom-reset")
-                        .cursor_pointer()
-                        .text_sm()
-                        .text_color(theme.text_secondary)
-                        .min_w(px(44.0))
+                        .id("hud-zoom-reset")
+                        .flex_none()
+                        .min_w(px(40.0))
+                        .h(px(20.0))
                         .flex()
+                        .items_center()
                         .justify_center()
-                        .on_click(on_click_dispatch(&dispatch, UiAction::ZoomReset))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(theme.text_secondary)
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(on_click_dispatch(d, UiAction::ZoomReset))
                         .child(format!("{}%", zoom_bucket(tab.zoom))),
                 )
-                .child(pill_button(theme, "pill-zoom-in", "+", tab.zoom < MAX_ZOOM, on_click_dispatch(&dispatch, UiAction::ZoomIn)))
-                .child(divider())
+                .child(hud_button(theme, "hud-zoom-in", "+", tab.zoom < MAX_ZOOM, on_click_dispatch(d, UiAction::ZoomIn)))
+                .child(hud_segment(theme, "hud-fit", "Fit", false, on_click_dispatch(d, UiAction::ZoomFitWidth)))
+                .child(hud_divider(theme))
+                // View mode
+                .children(view_modes.into_iter().map(|(id, label, mode)| {
+                    hud_segment(theme, id, label, tab.view_mode == mode, on_click_dispatch(d, UiAction::SetViewMode(mode)))
+                }))
+                .child(hud_divider(theme))
+                // Reading mode
+                .children(reading_modes.into_iter().map(|(id, label, mode)| {
+                    hud_segment(theme, id, label, state.reading_mode == mode, on_click_dispatch(d, UiAction::SetReadingMode(mode)))
+                }))
+                .child(hud_divider(theme))
+                // Active tool
                 .child(
                     div()
+                        .flex_none()
+                        .h(px(20.0))
                         .px(px(8.0))
-                        .py(px(2.0))
+                        .ml(px(2.0))
+                        .flex()
+                        .items_center()
                         .rounded_full()
-                        .bg(theme.accent_soft)
+                        .bg(theme.brand_soft)
                         .text_xs()
-                        .text_color(theme.accent)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.brand)
                         .child(format!("{} · {}", state.tool.label(), state.tool.shortcut())),
                 ),
         )
@@ -564,6 +649,7 @@ fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: Actio
 // Welcome / empty state
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn action_card(
     theme: &Theme,
     id: &'static str,
@@ -574,117 +660,167 @@ fn action_card(
     primary: bool,
     on_click: impl Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    let hover_border = theme.accent;
+    let hover_border = if primary { theme.brand } else { theme.text_muted.opacity(0.6) };
     let hover_bg = theme.bg_hover;
+    let accent = if primary { theme.brand } else { theme.text_secondary };
     div()
         .id(id)
-        .w(px(220.0))
+        .w(px(196.0))
         .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .p(px(18.0))
-        .rounded_xl()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(12.0))
+        .py(px(10.0))
+        .rounded_lg()
         .border_1()
-        .border_color(if primary { theme.accent } else { theme.border })
-        .bg(if primary { theme.accent_soft } else { theme.bg_surface })
+        .border_color(if primary { theme.brand.opacity(0.45) } else { theme.border })
+        .bg(if primary { theme.brand_soft } else { theme.bg_surface })
         .cursor_pointer()
         .hover(move |s| s.border_color(hover_border).bg(hover_bg))
         .on_click(on_click)
         .child(
             div()
+                .flex_none()
+                .size(px(28.0))
+                .rounded_md()
                 .flex()
-                .flex_row()
                 .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .size(px(34.0))
-                        .rounded_lg()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if primary { theme.accent } else { theme.bg_surface_elevated })
-                        .text_color(if primary { gpui::white() } else { theme.text_primary })
-                        .text_lg()
-                        .child(icon),
-                )
-                .children(shortcut.map(|s| {
-                    div()
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded_md()
-                        .bg(theme.badge_bg)
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(s)
-                })),
+                .justify_center()
+                .bg(if primary { theme.brand } else { theme.bg_surface_elevated })
+                .text_color(if primary { gpui::white() } else { accent })
+                .text_sm()
+                .child(icon),
         )
         .child(
             div()
-                .text_color(theme.text_primary)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .child(title),
+                )
+                .child(div().text_xs().text_color(theme.text_muted).truncate().child(subtitle)),
         )
-        .child(div().text_sm().text_color(theme.text_muted).child(subtitle))
+        .children(shortcut.map(|s| {
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(if primary { theme.brand } else { theme.text_muted })
+                .child(s)
+        }))
         .into_any_element()
 }
 
-fn demo_button(
+/// Demo fixtures shown in the welcome strip: (kind, title, subtitle, dot color).
+fn demo_docs(theme: &Theme) -> [(&'static str, &'static str, &'static str, Hsla); 5] {
+    [
+        ("form", "Form", "Fields + signature", theme.accent),
+        ("locked", "Locked", "Encryption & DocMDP", theme.brand),
+        ("xfa", "XFA", "Convert to standard", theme.warning),
+        ("portfolio", "Portfolio", "Flatten embedded PDFs", theme.warning),
+        ("simple", "Multi-page", "Reading view test", theme.success),
+    ]
+}
+
+fn demo_pill(
     theme: &Theme,
     dispatch: &ActionDispatcher,
     kind: &'static str,
     label: &'static str,
     hint: &'static str,
+    dot: Hsla,
 ) -> AnyElement {
     let hover_bg = theme.bg_hover;
-    let hover_border = theme.accent;
+    let hover_border = theme.text_muted.opacity(0.6);
     div()
         .id(SharedString::from(format!("demo-{kind}")))
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .px(px(14.0))
-        .py(px(10.0))
+        .px(px(10.0))
+        .py(px(8.0))
         .rounded_lg()
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.border_subtle)
         .bg(theme.bg_surface)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg).border_color(hover_border))
         .on_click(on_click_dispatch(dispatch, UiAction::NewSampleDocument(kind.to_string())))
         .child(
             div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_primary)
-                .child(label),
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(div().flex_none().size(px(6.0)).rounded_full().bg(dot))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_primary)
+                        .truncate()
+                        .child(label),
+                ),
         )
-        .child(div().text_xs().text_color(theme.text_muted).child(hint))
+        .child(div().text_xs().text_color(theme.text_muted).truncate().child(hint))
         .into_any_element()
 }
 
 fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElement {
     let theme = &state.theme;
-    let kbd = |key: &'static str, what: &'static str| {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .px(px(6.0))
-                    .py(px(1.0))
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.bg_surface_elevated)
-                    .text_xs()
-                    .text_color(theme.text_secondary)
-                    .child(key),
-            )
-            .child(div().text_xs().text_color(theme.text_muted).child(what))
-    };
+    let hints: [(&'static str, &'static str); 5] = [
+        ("⌘O", "Open"),
+        ("⌘K", "Commands"),
+        ("⌘F", "Find"),
+        ("V H T R S", "Tools"),
+        ("?", "Shortcuts"),
+    ];
+    let mut footer = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .justify_center()
+        .items_center()
+        .gap(px(8.0))
+        .text_xs();
+    for (i, (key, what)) in hints.into_iter().enumerate() {
+        if i > 0 {
+            footer = footer.child(div().text_color(theme.text_muted.opacity(0.5)).child("·"));
+        }
+        footer = footer.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(4.0))
+                .child(div().text_color(theme.text_secondary).font_weight(FontWeight::MEDIUM).child(key))
+                .child(div().text_color(theme.text_muted).child(what)),
+        );
+    }
+
+    let logo_ring = vec![
+        BoxShadow {
+            color: theme.brand.opacity(0.28),
+            offset: point(px(0.0), px(8.0)),
+            blur_radius: px(24.0),
+            spread_radius: px(-6.0),
+            inset: false,
+        },
+        BoxShadow {
+            color: theme.border,
+            offset: point(px(0.0), px(0.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(1.0),
+            inset: false,
+        },
+    ];
 
     div()
         .id("welcome-scroll")
@@ -701,7 +837,7 @@ fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElem
                 .items_center()
                 .justify_center()
                 .gap(px(28.0))
-                .py(px(48.0))
+                .py(px(40.0))
                 .px(px(24.0))
                 // Brand
                 .child(
@@ -709,36 +845,25 @@ fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElem
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(12.0))
+                        .gap(px(10.0))
                         .child(
                             div()
-                                .size(px(72.0))
-                                .rounded(px(20.0))
-                                .bg(theme.accent)
+                                .size(px(64.0))
+                                .rounded_xl()
+                                .shadow(logo_ring)
+                                .child(img(crate::brand::logo_image()).w(px(64.0)).h(px(64.0)).rounded_xl()),
+                        )
+                        .child(
+                            div()
+                                .mt(px(4.0))
                                 .flex()
-                                .items_center()
-                                .justify_center()
-                                .shadow_lg()
-                                .child(
-                                    div()
-                                        .text_size(px(30.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(gpui::white())
-                                        .child("U"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(32.0))
+                                .flex_row()
+                                .text_2xl()
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(theme.text_primary)
-                                .child("UnbindPDF"),
+                                .child(div().text_color(theme.text_primary).child("fuck"))
+                                .child(div().text_color(theme.brand).child("adobe")),
                         )
-                        .child(
-                            div()
-                                .text_color(theme.text_muted)
-                                .child("Fast Native PDF Editor & Adobe-Restriction Destroyer"),
-                        ),
+                        .child(div().text_sm().text_color(theme.text_muted).child(crate::brand::APP_TAGLINE)),
                 )
                 // Primary actions
                 .child(
@@ -747,13 +872,13 @@ fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElem
                         .flex_row()
                         .flex_wrap()
                         .justify_center()
-                        .gap(px(14.0))
+                        .gap(px(10.0))
                         .child(action_card(
                             theme,
                             "welcome-open",
                             "↥",
                             "Open PDF",
-                            "Browse for one or more PDF files",
+                            "Browse for PDF files",
                             Some("⌘O"),
                             true,
                             on_click_dispatch(&dispatch, UiAction::OpenFileDialog),
@@ -763,7 +888,7 @@ fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElem
                             "welcome-merge",
                             "⊕",
                             "Merge PDFs",
-                            "Combine several documents into one",
+                            "Combine into one",
                             None,
                             false,
                             on_click_dispatch(&dispatch, UiAction::OpenModal(ModalKind::MergeQueue)),
@@ -773,61 +898,40 @@ fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElem
                             "welcome-palette",
                             "⌘",
                             "Command Palette",
-                            "Search every tool and action",
+                            "Every tool & action",
                             Some("⌘K"),
                             false,
                             on_click_dispatch(&dispatch, UiAction::OpenModal(ModalKind::CommandPalette)),
                         )),
                 )
-                // Demo documents
+                // Demo documents — one balanced row of five.
                 .child(
                     div()
+                        .w_full()
+                        .max_w(px(640.0))
                         .flex()
                         .flex_col()
-                        .items_center()
-                        .gap(px(10.0))
+                        .gap(px(8.0))
                         .child(
                             div()
                                 .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_muted)
-                                .child("TRY A DEMO DOCUMENT"),
+                                .child("Try a demo document"),
                         )
                         .child(
                             div()
+                                .w_full()
                                 .flex()
                                 .flex_row()
-                                .flex_wrap()
-                                .justify_center()
-                                .gap(px(10.0))
-                                .child(demo_button(theme, &dispatch, "form", "Fillable form", "AcroForm fields + signature"))
-                                .child(demo_button(theme, &dispatch, "locked", "Locked PDF", "Encryption & DocMDP locks"))
-                                .child(demo_button(theme, &dispatch, "xfa", "XFA form", "Convert to standard PDF"))
-                                .child(demo_button(theme, &dispatch, "portfolio", "Portfolio", "Flatten embedded PDFs"))
-                                .child(demo_button(theme, &dispatch, "simple", "Simple doc", "Multi-page reading test")),
+                                .gap(px(8.0))
+                                .children(demo_docs(theme).into_iter().map(|(kind, label, hint, dot)| {
+                                    demo_pill(theme, &dispatch, kind, label, hint, dot)
+                                })),
                         ),
                 )
-                // Shortcut teaser
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .justify_center()
-                        .gap(px(16.0))
-                        .px(px(16.0))
-                        .py(px(10.0))
-                        .rounded_lg()
-                        .bg(theme.bg_surface)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .child(kbd("⌘O", "Open"))
-                        .child(kbd("⌘K", "Commands"))
-                        .child(kbd("⌘F", "Find"))
-                        .child(kbd("V H T", "Tools"))
-                        .child(kbd("[ ]", "Rotate"))
-                        .child(kbd("?", "All shortcuts")),
-                ),
+                // Keyboard hints
+                .child(footer),
         )
         .into_any_element()
 }

@@ -756,7 +756,9 @@ fn render_field(
     let placing = is_placement_tool(tool);
     let selected = tab.selected_field_name.as_deref() == Some(field.name.as_str());
     let form_edit = tool == ToolMode::FormEdit;
-    let cobalt = hex(0x3B82F6);
+    let cobalt = theme.accent;
+    // Ultra-subtle hairline for fields at rest; crisp accent on hover / focus.
+    let hairline = hexa(0x3B82F633);
     let name = field.name.clone();
     let d = dispatch.clone();
 
@@ -767,14 +769,15 @@ fn render_field(
             el = el
                 .rounded(px(3.0))
                 .border_1()
-                .border_color(hexa(0x10B98199))
-                .bg(hexa(0x10B98133))
+                .border_color(hexa(0x10B98166))
+                .bg(hexa(0x10B98114))
                 .child(
                     div()
                         .absolute()
-                        .top(px(-8.0))
-                        .right(px(-4.0))
-                        .child(pill("✓ Signed", hex(0x10B981), hex(0xFFFFFF))),
+                        .top(px(-7.0))
+                        .right(px(-3.0))
+                        .shadow_sm()
+                        .child(pill("✓ Signed", theme.success, hex(0xFFFFFF))),
                 );
             if !placing {
                 el = el.cursor_pointer().on_mouse_down(
@@ -789,22 +792,22 @@ fn render_field(
         FormFieldKind::Signature => {
             let rect = field.rect;
             el = el
-                .rounded(px(4.0))
-                .bg(hexa(0x3B82F61A))
-                .border_2()
+                .rounded(px(3.0))
+                .bg(cobalt.opacity(0.06))
+                .border_1()
                 .border_dashed()
-                .border_color(cobalt)
-                .hover(|s| s.bg(hexa(0x3B82F633)))
+                .border_color(theme.accent)
+                .hover(move |s| s.bg(cobalt.opacity(0.14)))
                 .cursor_pointer()
                 // The badge hangs off the top-right corner so it never collides with any
                 // placeholder text ("Sign here", "X ____") printed inside the PDF's own box.
                 .child(
                     div()
                         .absolute()
-                        .top(px(-9.0))
-                        .right(px(-4.0))
+                        .top(px(-7.0))
+                        .right(px(-3.0))
                         .shadow_sm()
-                        .child(pill("✍ Click to Sign", cobalt, hex(0xFFFFFF))),
+                        .child(pill("✍ Sign", cobalt, hex(0xFFFFFF))),
                 );
             // Signature fields stay clickable with SignPlace: targeting a real field beats free placement.
             if !placing || tool == ToolMode::SignPlace {
@@ -833,7 +836,7 @@ fn render_field(
                 .items_center()
                 .justify_center()
                 .border_1()
-                .border_color(if form_edit || selected { cobalt } else { hexa(0x3B82F666) })
+                .border_color(if form_edit || selected { cobalt } else { hairline })
                 .bg(if form_edit { hexa(0x3B82F61A) } else { hexa(0x00000000) })
                 .when_radio(is_radio)
                 .when_checked(field.is_checked, mark_size, is_radio);
@@ -847,7 +850,7 @@ fn render_field(
                         .child("🔒"),
                 );
             } else {
-                el = el.hover(|s| s.bg(hexa(0x3B82F626)));
+                el = el.hover(move |s| s.bg(hexa(0x3B82F61A)).border_color(cobalt));
                 if !placing {
                     let checked = field.is_checked;
                     el = el.cursor_pointer().on_mouse_down(
@@ -890,9 +893,10 @@ fn render_field(
             } else {
                 el = el
                     .border_1()
-                    .border_color(if selected { cobalt } else { hexa(0x3B82F640) })
-                    .bg(if form_edit { hexa(0x3B82F61A) } else { hexa(0x00000000) })
-                    .hover(|s| s.bg(hexa(0x3B82F61A)).border_color(cobalt));
+                    .rounded(px(2.0))
+                    .border_color(if selected { cobalt } else { hairline })
+                    .bg(if selected || form_edit { hexa(0x3B82F614) } else { hexa(0x00000000) })
+                    .hover(move |s| s.bg(hexa(0x3B82F614)).border_color(cobalt));
             }
             if field.is_readonly {
                 el = el.child(
@@ -921,8 +925,8 @@ fn render_field(
             el = el
                 .rounded(px(2.0))
                 .border_1()
-                .border_color(if selected || form_edit { cobalt } else { hexa(0x3B82F666) })
-                .bg(if form_edit { hexa(0x3B82F61A) } else { hexa(0x00000000) })
+                .border_color(if selected || form_edit { cobalt } else { hairline })
+                .bg(if selected || form_edit { hexa(0x3B82F614) } else { hexa(0x00000000) })
                 .child(
                     div()
                         .absolute()
@@ -937,7 +941,7 @@ fn render_field(
                                 .rounded(px(6.0))
                                 .bg(hex(0xFFFFFF))
                                 .border_1()
-                                .border_color(hexa(0x3B82F666))
+                                .border_color(hairline)
                                 .text_size(px(caret_size))
                                 .line_height(px(caret_size + 2.0))
                                 .text_color(cobalt)
@@ -945,7 +949,7 @@ fn render_field(
                         ),
                 );
             if !field.is_readonly {
-                el = el.hover(|s| s.bg(hexa(0x3B82F626)));
+                el = el.hover(move |s| s.bg(hexa(0x3B82F614)).border_color(cobalt));
                 if !placing {
                     let options = field.options.clone();
                     let value = field.value.clone();
