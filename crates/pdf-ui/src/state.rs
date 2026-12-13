@@ -384,6 +384,28 @@ pub enum UiAction {
     DismissBanner(String),
     DismissToast(u64),
     ShowToast(ToastKind, String, Option<String>),
+
+    /// Give keyboard focus to a text input (or clear focus with `None`).
+    FocusText(Option<TextTarget>),
+    /// Enter pressed inside the focused text input.
+    SubmitText(TextTarget),
+}
+
+/// Every editable single-line text input in the app. Keystrokes are routed to
+/// `WorkspaceState::text_buffer_mut(target)` while `WorkspaceState::text_focus` is set.
+/// Add a variant + a `text_buffer_mut` arm for each new input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextTarget {
+    SplitRanges,
+    WatermarkText,
+    BatesPrefix,
+}
+
+impl TextTarget {
+    /// Password-style inputs render masked.
+    pub fn is_secret(self) -> bool {
+        false
+    }
 }
 
 /// Root shared state of the UnbindPDF desktop application.
@@ -403,6 +425,8 @@ pub struct WorkspaceState {
     pub next_toast_id: u64,
     pub recent_files: Vec<PathBuf>,
     pub active_color: [f32; 3],
+    /// Text input that currently receives typed characters.
+    pub text_focus: Option<TextTarget>,
 }
 
 impl Default for WorkspaceState {
@@ -423,6 +447,7 @@ impl Default for WorkspaceState {
             next_toast_id: 1,
             recent_files: Vec::new(),
             active_color: [1.0, 0.88, 0.25], // warm highlight yellow
+            text_focus: None,
         }
     }
 }
@@ -434,6 +459,20 @@ impl WorkspaceState {
 
     pub fn current_tab_mut(&mut self) -> Option<&mut DocumentTab> {
         self.tabs.get_mut(self.active_tab)
+    }
+
+    /// Backing string for a text input.
+    pub fn text_buffer_mut(&mut self, target: TextTarget) -> Option<&mut String> {
+        let f = &mut self.modal_form;
+        Some(match target {
+            TextTarget::SplitRanges => &mut f.split_ranges,
+            TextTarget::WatermarkText => &mut f.watermark_text,
+            TextTarget::BatesPrefix => &mut f.bates_prefix,
+        })
+    }
+
+    pub fn text_value(&mut self, target: TextTarget) -> String {
+        self.text_buffer_mut(target).map(|s| s.clone()).unwrap_or_default()
     }
 
     pub fn push_toast(&mut self, kind: ToastKind, title: impl Into<String>, detail: Option<String>) {

@@ -28,6 +28,7 @@ fn modal_shell(
         .id((id, 0usize))
         .absolute()
         .inset_0()
+        .occlude()
         .bg(theme.shadow_overlay)
         .flex()
         .items_center()
@@ -592,11 +593,6 @@ fn render_split_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         .current_tab()
         .map(|t| t.page_infos.len())
         .unwrap_or(0);
-    let ranges = if state.modal_form.split_ranges.trim().is_empty() {
-        "1-1".to_string()
-    } else {
-        state.modal_form.split_ranges.clone()
-    };
 
     let body = div()
         .flex()
@@ -622,18 +618,13 @@ fn render_split_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
                         .text_color(theme.text_secondary)
                         .child("Page Ranges"),
                 )
-                .child(
-                    div()
-                        .px(px(10.))
-                        .py(px(8.))
-                        .rounded(px(6.))
-                        .bg(theme.bg_app)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_sm()
-                        .text_color(theme.text_primary)
-                        .child(ranges),
-                ),
+                .child(crate::widgets::text_input(
+                    state,
+                    crate::state::TextTarget::SplitRanges,
+                    &state.modal_form.split_ranges,
+                    "e.g. 1-3, 4-6",
+                    dispatch.clone(),
+                )),
         )
         .into_any_element();
 

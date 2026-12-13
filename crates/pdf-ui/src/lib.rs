@@ -9,9 +9,10 @@ pub mod sidebar;
 pub mod state;
 pub mod theme;
 pub mod toolbar;
+pub mod widgets;
 
 use crate::state::{
-    ActionDispatcher, DocumentTab, ModalKind, ToastKind, ToolMode, UiAction, ViewMode,
+    ActionDispatcher, DocumentTab, ModalKind, TextTarget, ToastKind, ToolMode, UiAction, ViewMode,
     WorkspaceState,
 };
 use crate::theme::Theme;
@@ -937,15 +938,36 @@ impl UnbindPdfApp {
                 }
             }
             UiAction::DismissToast(id) => self.state.toasts.retain(|t| t.id != id),
+            UiAction::FocusText(target) => self.state.text_focus = target,
+            UiAction::SubmitText(target) => {
+                let submit = match target {
+                    TextTarget::SplitRanges => Some(UiAction::ExecuteSplit),
+                    TextTarget::WatermarkText => Some(UiAction::ExecuteWatermark),
+                    TextTarget::BatesPrefix => Some(UiAction::ExecuteBates),
+                };
+                if let Some(a) = submit {
+                    self.handle_action(a, window, cx);
+                }
+            }
             UiAction::ShowToast(kind, title, detail) => self.toast(kind, title, detail, cx),
             UiAction::OpenModal(kind) => {
                 if kind == ModalKind::CommandPalette {
                     self.state.modal_form.palette_query.clear();
                     self.state.modal_form.palette_selected = 0;
                 }
-                self.state.active_modal = kind;
+                self.state.active_modal = kind.clone();
+                // Focus the modal's primary text input so typing works immediately.
+                self.state.text_focus = match kind {
+                    ModalKind::SplitPages => Some(TextTarget::SplitRanges),
+                    ModalKind::Watermark => Some(TextTarget::WatermarkText),
+                    ModalKind::BatesNumbering => Some(TextTarget::BatesPrefix),
+                    _ => None,
+                };
             }
-            UiAction::CloseModal => self.state.active_modal = ModalKind::None,
+            UiAction::CloseModal => {
+                self.state.active_modal = ModalKind::None;
+                self.state.text_focus = None;
+            }
         }
         // Keep the visible pages rasterized for whatever changed.
         self.prerender_active(1);
@@ -1206,7 +1228,55 @@ impl UnbindPdfApp {
         let m = ks.modifiers;
         let key = ks.key.as_str();
         let typed = ks.key_char.clone().filter(|c| !c.is_empty() && !c.chars().any(char::is_control));
+        let clipboard_text = if (m.platform || m.control) && key == "v" { cx.read_from_clipboard() } else { None };
         let mut dispatch = |this: &mut Self, a: UiAction| this.handle_action(a, window, cx);
+
+        // Focused text input captures typing (incl. ⌘V paste, ⌘A+⌫ via ⌘⌫ clear).
+        if let Some(target) = self.state.text_focus {
+            let cmd = m.platform || m.control;
+            let mut handled = true;
+            match key {
+                "escape" => self.state.text_focus = None,
+                "enter" => dispatch(self, UiAction::SubmitText(target)),
+                "tab" => self.state.text_focus = None,
+                "backspace" if cmd => {
+                    if let Some(b) = self.state.text_buffer_mut(target) {
+                        b.clear();
+                    }
+                }
+                "backspace" => {
+                    if let Some(b) = self.state.text_buffer_mut(target) {
+                        b.pop();
+                    }
+                }
+                "v" if cmd => {
+                    let pasted = clipboard_text
+                        .and_then(|c| c.text())
+                        .map(|t| t.replace(['\n', '\r'], " "));
+                    if let (Some(t), Some(b)) = (pasted, self.state.text_buffer_mut(target)) {
+                        b.push_str(&t);
+                    }
+                }
+                "a" if cmd => {
+                    // No selection model: ⌘A selects-all by clearing on next keystroke would be
+                    // surprising, so ⌘A is a no-op; ⌘⌫ clears the field.
+                }
+                _ if cmd => handled = false,
+                _ => match typed.clone() {
+                    Some(c) => {
+                        if let Some(b) = self.state.text_buffer_mut(target) {
+                            b.push_str(&c);
+                        }
+                    }
+                    None => handled = false,
+                },
+            }
+            if handled {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
 
         // Global command shortcuts.
         if m.platform || m.control {
@@ -1302,32 +1372,19 @@ impl UnbindPdfApp {
             return;
         }
 
-        // Simple text-entry modals: type to edit the field, Enter submits.
-        if let Some(submit) = match self.state.active_modal {
-            ModalKind::Watermark => Some(UiAction::ExecuteWatermark),
-            ModalKind::SplitPages => Some(UiAction::ExecuteSplit),
-            ModalKind::BatesNumbering => Some(UiAction::ExecuteBates),
-            _ => None,
-        } {
-            let field = match self.state.active_modal {
-                ModalKind::Watermark => &mut self.state.modal_form.watermark_text,
-                ModalKind::SplitPages => &mut self.state.modal_form.split_ranges,
-                _ => &mut self.state.modal_form.bates_prefix,
+        // Enter submits the active modal when no text input is focused.
+        if key == "enter" {
+            let submit = match self.state.active_modal {
+                ModalKind::Watermark => Some(UiAction::ExecuteWatermark),
+                ModalKind::SplitPages => Some(UiAction::ExecuteSplit),
+                ModalKind::BatesNumbering => Some(UiAction::ExecuteBates),
+                _ => None,
             };
-            match key {
-                "backspace" => {
-                    field.pop();
-                }
-                "enter" => dispatch(self, submit),
-                _ => {
-                    if let Some(c) = typed {
-                        field.push_str(&c);
-                    }
-                }
+            if let Some(a) = submit {
+                dispatch(self, a);
+                cx.stop_propagation();
+                return;
             }
-            cx.stop_propagation();
-            cx.notify();
-            return;
         }
 
         // Any other modal owns the keyboard (its own controls handle input).
