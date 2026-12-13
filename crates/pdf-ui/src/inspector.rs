@@ -1,14 +1,16 @@
+use crate::panel_ui::{info_row, push_button, resize_handle, section_header};
 use crate::state::{
-    ActionDispatcher, DocumentTab, InspectorTab, ModalKind, UiAction, WorkspaceState,
+    ActionDispatcher, DocumentTab, InspectorTab, ModalKind, TextTarget, UiAction, WorkspaceState,
 };
 use crate::theme::Theme;
+use crate::widgets::text_input;
 use gpui::{
     AnyElement, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Rgba, SharedString, StatefulInteractiveElement, Styled, div, px,
 };
 use pdf_engine::{AnnotationInfo, AnnotationKind, FormFieldInfo, FormFieldKind};
 
-/// Render the slim right Properties, Form Fields & Info inspector (`236px`) for fuckadobe.
+/// Render the right inspector: Inspect / Forms / Info.
 pub fn render_inspector(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElement {
     let theme = state.theme;
     let tab = state.current_tab();
@@ -19,18 +21,19 @@ pub fn render_inspector(state: &WorkspaceState, dispatch: ActionDispatcher) -> A
     let body: AnyElement = match tab {
         None => render_empty_state(
             "No Document Open",
-            "Open a PDF in fuckadobe to inspect properties, forms, and document info.",
+            "Open a PDF to inspect properties, forms, and document info.",
             theme,
         ),
         Some(doc_tab) => match state.inspector_tab {
-            InspectorTab::Properties => render_properties_tab(doc_tab, theme, &dispatch),
-            InspectorTab::FormFields => render_form_fields_tab(doc_tab, theme, &dispatch),
-            InspectorTab::Metadata => render_metadata_tab(doc_tab, theme),
+            InspectorTab::Properties => render_properties_tab(state, doc_tab, &dispatch),
+            InspectorTab::FormFields => render_form_fields_tab(state, doc_tab, &dispatch),
+            InspectorTab::Metadata => render_metadata_tab(state, doc_tab, &dispatch),
         },
     };
 
     div()
-        .w(px(236.0))
+        .relative()
+        .w(px(state.inspector_width))
         .h_full()
         .flex()
         .flex_col()
@@ -41,6 +44,7 @@ pub fn render_inspector(state: &WorkspaceState, dispatch: ActionDispatcher) -> A
         .text_color(theme.text_primary)
         .child(header_tabs)
         .child(body)
+        .child(resize_handle(true, theme, dispatch))
         .into_any_element()
 }
 
@@ -170,14 +174,27 @@ fn render_tab_item(
 }
 
 // ============================================================================
-// Tab 1: Properties (Selected Annotation / Selected Form Field / Doc Health)
+// Tab 1: Inspect (selected annotation / selected field / document)
 // ============================================================================
 
+fn scroll_col(id: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .overflow_y_scroll()
+        .pb(px(10.0))
+        .flex()
+        .flex_col()
+}
+
 fn render_properties_tab(
+    state: &WorkspaceState,
     tab: &DocumentTab,
-    theme: Theme,
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
+    let theme = state.theme;
     if let Some(annot_id) = tab.selected_annotation_id.as_deref()
         && let Some(annot) = tab.annotations.iter().find(|a| a.id == annot_id)
     {
@@ -187,10 +204,293 @@ fn render_properties_tab(
     if let Some(field_name) = tab.selected_field_name.as_deref()
         && let Some(field) = tab.form_fields.iter().find(|f| f.name == field_name)
     {
-        return render_selected_field(field, theme, dispatch);
+        let mut col = scroll_col("inspector-selected-field-scroll")
+            .child(
+                div()
+                    .w_full()
+                    .px(px(10.0))
+                    .pt(px(10.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(field.name.clone()),
+                    )
+                    .child(link_button(
+                        "inspector-clear-field-selection",
+                        "Deselect",
+                        theme,
+                        {
+                            let d = dispatch.clone();
+                            move |w, cx| d(UiAction::SelectField(None), w, cx)
+                        },
+                    )),
+            )
+            .child(field_status_line(field, theme));
+        col = col.child(render_field_editor(state, tab, field, dispatch));
+        return col.into_any_element();
     }
 
     render_document_health_dashboard(tab, theme, dispatch)
+}
+
+/// Quiet text-only button (no border), for secondary actions in headers.
+fn link_button(
+    id: &'static str,
+    label: &'static str,
+    theme: Theme,
+    on_press: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .px(px(4.0))
+        .py(px(1.0))
+        .rounded(px(3.0))
+        .text_size(px(11.0))
+        .text_color(theme.text_muted)
+        .cursor_pointer()
+        .hover(move |s| s.bg(theme.bg_hover).text_color(theme.text_primary))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| on_press(window, cx))
+        .child(label)
+        .into_any_element()
+}
+
+fn field_status_line(field: &FormFieldInfo, theme: Theme) -> AnyElement {
+    let mut parts: Vec<String> = vec![
+        field_kind_label(&field.kind).to_string(),
+        format!("Page {}", field.page_index + 1),
+    ];
+    if field.is_readonly {
+        parts.push("Read-only".into());
+    }
+    if field.is_required {
+        parts.push("Required".into());
+    }
+    div()
+        .w_full()
+        .px(px(10.0))
+        .pt(px(2.0))
+        .text_size(px(11.0))
+        .text_color(theme.text_muted)
+        .child(parts.join(" · "))
+        .into_any_element()
+}
+
+/// Editing controls for a form field (shared by the Inspect and Forms tabs).
+fn render_field_editor(
+    state: &WorkspaceState,
+    tab: &DocumentTab,
+    field: &FormFieldInfo,
+    dispatch: &ActionDispatcher,
+) -> AnyElement {
+    let theme = state.theme;
+    let name = field.name.clone();
+    let mut col = div().w_full().flex().flex_col().gap(px(8.0)).px(px(10.0)).py(px(8.0));
+
+    match field.kind {
+        FormFieldKind::Text if !field.is_readonly => {
+            let editing = tab.editing_field_name.as_deref() == Some(field.name.as_str());
+            let value = if editing {
+                tab.editing_field_buffer.clone()
+            } else {
+                field.value.clone().unwrap_or_default()
+            };
+            let dispatch_apply = dispatch.clone();
+            let name_apply = name.clone();
+            let value_apply = value.clone();
+            col = col.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(div().flex_1().min_w(px(0.0)).child(text_input(
+                        state,
+                        TextTarget::InspectorFieldValue,
+                        &value,
+                        "Value",
+                        dispatch.clone(),
+                    )))
+                    .child(push_button(
+                        "inspector-field-apply",
+                        "Apply",
+                        true,
+                        false,
+                        theme,
+                        move |w, cx| {
+                            dispatch_apply(
+                                UiAction::UpdateFormField {
+                                    name: name_apply.clone(),
+                                    value: value_apply.clone(),
+                                },
+                                w,
+                                cx,
+                            )
+                        },
+                    )),
+            );
+        }
+        FormFieldKind::Checkbox | FormFieldKind::Radio => {
+            let dispatch_toggle = dispatch.clone();
+            let name_toggle = name.clone();
+            let next = !field.is_checked;
+            let checked = field.is_checked;
+            col = col.child(
+                div()
+                    .id("inspector-field-toggle")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                        dispatch_toggle(
+                            UiAction::ToggleCheckbox { name: name_toggle.clone(), checked: next },
+                            w,
+                            cx,
+                        );
+                    })
+                    .child(
+                        div()
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .rounded(px(if field.kind == FormFieldKind::Radio { 8.0 } else { 3.0 }))
+                            .border_1()
+                            .border_color(if checked { theme.accent } else { theme.text_muted })
+                            .bg(if checked { theme.accent } else { theme.bg_app })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.0))
+                            .text_color(gpui::white())
+                            .child(if checked { "✓" } else { "" }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .child(if checked { "Checked" } else { "Unchecked" }),
+                    ),
+            );
+        }
+        FormFieldKind::Dropdown | FormFieldKind::ListBox if !field.options.is_empty() => {
+            let mut list = div().w_full().flex().flex_col().gap(px(1.0));
+            for (idx, opt) in field.options.iter().enumerate() {
+                let selected = field.value.as_deref() == Some(opt.as_str());
+                let d = dispatch.clone();
+                let n = name.clone();
+                let v = opt.clone();
+                let mut row = div()
+                    .id(ElementId::Name(SharedString::from(format!("inspector-field-opt-{idx}"))))
+                    .w_full()
+                    .min_h(px(24.0))
+                    .px(px(8.0))
+                    .rounded(px(4.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(12.0))
+                    .text_color(if selected { theme.text_primary } else { theme.text_secondary })
+                    .bg(if selected { theme.bg_active } else { gpui::transparent_black() });
+                if !field.is_readonly {
+                    row = row
+                        .cursor_pointer()
+                        .hover(move |s| if selected { s } else { s.bg(theme.bg_hover) })
+                        .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                            d(UiAction::UpdateFormField { name: n.clone(), value: v.clone() }, w, cx)
+                        });
+                }
+                list = list.child(row.child(div().truncate().child(opt.clone())).child(
+                    div().text_color(theme.text_muted).child(if selected { "✓" } else { "" }),
+                ));
+            }
+            col = col.child(list);
+        }
+        FormFieldKind::Signature => {
+            let status = if field.is_signed { "Signed" } else { "Unsigned" };
+            col = col.child(info_row("Status", status, theme));
+            if !field.is_signed {
+                let d = dispatch.clone();
+                let n = name.clone();
+                let (rect, page_index) = (field.rect, field.page_index);
+                col = col.child(push_button(
+                    "inspector-field-sign",
+                    "Sign…",
+                    true,
+                    false,
+                    theme,
+                    move |w, cx| {
+                        d(
+                            UiAction::OpenModal(ModalKind::SignDocument {
+                                target_field: Some(n.clone()),
+                                target_page: page_index,
+                                target_rect: rect,
+                            }),
+                            w,
+                            cx,
+                        )
+                    },
+                ));
+            }
+        }
+        _ => {
+            let shown = field
+                .value
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .unwrap_or("Empty");
+            col = col.child(info_row("Value", shown, theme));
+        }
+    }
+
+    if let Some(tip) = field.tooltip.as_deref().filter(|t| !t.is_empty()) {
+        col = col.child(
+            div().text_size(px(11.0)).text_color(theme.text_muted).child(tip.to_string()),
+        );
+    }
+
+    // Secondary actions.
+    let mut actions = div().w_full().flex().flex_row().gap(px(6.0));
+    if field.kind != FormFieldKind::Signature && !field.is_readonly {
+        let d = dispatch.clone();
+        let n = name.clone();
+        let toggle = matches!(field.kind, FormFieldKind::Checkbox | FormFieldKind::Radio);
+        actions = actions.child(push_button(
+            "inspector-field-clear-val",
+            "Clear",
+            false,
+            false,
+            theme,
+            move |w, cx| {
+                if toggle {
+                    d(UiAction::ToggleCheckbox { name: n.clone(), checked: false }, w, cx)
+                } else {
+                    d(UiAction::UpdateFormField { name: n.clone(), value: String::new() }, w, cx)
+                }
+            },
+        ));
+    }
+    let d = dispatch.clone();
+    let page_index = field.page_index;
+    actions = actions.child(push_button(
+        "inspector-field-jump",
+        format!("Go to Page {}", page_index + 1),
+        false,
+        false,
+        theme,
+        move |w, cx| d(UiAction::GoToPage(page_index), w, cx),
+    ));
+    col.child(actions).into_any_element()
 }
 
 fn render_selected_annotation(
@@ -199,589 +499,228 @@ fn render_selected_annotation(
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
     let kind_label = annotation_kind_label(&annot.kind);
-    let is_redact = annot.kind == AnnotationKind::Redact;
     let page_index = annot.page_index;
-    let annot_id = annot.id.clone();
+    let is_redact = annot.kind == AnnotationKind::Redact;
+    let styleable = !matches!(annot.kind, AnnotationKind::Link | AnnotationKind::Other(_));
 
-    let dispatch_clear = dispatch.clone();
-    let dispatch_jump = dispatch.clone();
-    let dispatch_delete = dispatch.clone();
-    let dispatch_redact = dispatch.clone();
+    let mut col = scroll_col("inspector-selected-annot-scroll").child(
+        div()
+            .w_full()
+            .px(px(10.0))
+            .pt(px(10.0))
+            .pb(px(4.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(kind_label),
+            )
+            .child(link_button("inspector-clear-annot-selection", "Deselect", theme, {
+                let d = dispatch.clone();
+                move |w, cx| d(UiAction::SelectAnnotation(None), w, cx)
+            })),
+    );
 
-    let current_swatch = rgb_f32_to_hsla(annot.color);
-    let preset_swatches: [[f32; 3]; 5] = [
-        [1.0, 0.88, 0.25],  // Yellow
-        [0.22, 0.74, 0.49], // Green
-        [0.23, 0.51, 0.96], // Blue
-        [0.94, 0.27, 0.27], // Red
-        [0.12, 0.14, 0.18], // Charcoal
-    ];
-
-    let mut content = div()
-        .id("inspector-selected-annot-scroll")
-        .flex_1()
-        .w_full()
-        .overflow_y_scroll()
-        .p(px(8.0))
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(5.0))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .child(kind_label),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(theme.text_muted)
-                                .child(format!("Page {}", annot.page_index + 1)),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("inspector-clear-annot-selection")
-                        .px(px(5.0))
-                        .py(px(1.5))
-                        .rounded_sm()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(theme.bg_hover).text_color(theme.text_primary))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            dispatch_clear(UiAction::SelectAnnotation(None), window, cx);
-                        })
-                        .child("×"),
-                ),
-        )
-        .child(
-            div()
-                .w_full()
-                .p(px(8.0))
-                .rounded_md()
-                .bg(theme.bg_surface_elevated)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .flex()
-                .flex_col()
-                .gap(px(7.0))
-                .child(render_section_label("CONTENTS", theme))
-                .child(
-                    div()
-                        .w_full()
-                        .p(px(7.0))
-                        .rounded_sm()
-                        .bg(theme.bg_app)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .text_size(px(11.0))
-                        .text_color(if annot.contents.as_deref().is_some_and(|c| !c.is_empty()) {
-                            theme.text_primary
-                        } else {
-                            theme.text_muted
-                        })
-                        .child(
-                            annot
-                                .contents
-                                .as_deref()
-                                .filter(|c| !c.is_empty())
-                                .unwrap_or("No text contents")
-                                .to_string(),
-                        ),
-                )
-                .child(render_prop_row(
-                    "Author",
-                    annot.author.as_deref().unwrap_or("—"),
-                    theme,
-                ))
-                .child(render_prop_row(
-                    "Opacity",
-                    &format!("{:.0}%", (annot.opacity * 100.0).clamp(0.0, 100.0)),
-                    theme,
-                ))
-                .child(render_prop_row(
-                    "Bounds",
-                    &format!(
-                        "{:.0} × {:.0} pt",
-                        annot.rect.width(),
-                        annot.rect.height()
-                    ),
-                    theme,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(render_section_label("COLOR", theme))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(
-                                    div()
-                                        .w(px(20.0))
-                                        .h(px(20.0))
-                                        .rounded_sm()
-                                        .bg(current_swatch)
-                                        .border_1()
-                                        .border_color(theme.text_primary),
-                                )
-                                .children(preset_swatches.into_iter().map(|c| {
-                                    div()
-                                        .w(px(15.0))
-                                        .h(px(15.0))
-                                        .rounded_full()
-                                        .bg(rgb_f32_to_hsla(c))
-                                        .border_1()
-                                        .border_color(theme.border_subtle)
-                                })),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .child(
-                    div()
-                        .id("inspector-annot-jump")
-                        .w_full()
-                        .h(px(28.0))
-                        .px(px(8.0))
-                        .rounded_md()
-                        .bg(theme.bg_surface_elevated)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(theme.bg_hover))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            dispatch_jump(UiAction::GoToPage(page_index), window, cx);
-                        })
-                        .child(format!("Jump to Page {}", page_index + 1)),
-                )
-                .child(
-                    div()
-                        .id("inspector-annot-delete")
-                        .w_full()
-                        .h(px(28.0))
-                        .px(px(8.0))
-                        .rounded_md()
-                        .bg(theme.danger_soft)
-                        .border_1()
-                        .border_color(theme.danger)
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.danger)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(theme.bg_active))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            dispatch_delete(
-                                UiAction::RemoveAnnotation {
-                                    page_index,
-                                    id: annot_id.clone(),
-                                },
-                                window,
-                                cx,
-                            );
-                        })
-                        .child("Delete Annotation"),
-                ),
-        );
-
-    if is_redact {
-        content = content.child(
-            div()
-                .id("inspector-burn-redactions")
-                .w_full()
-                .h(px(30.0))
-                .px(px(8.0))
-                .rounded_md()
-                .bg(theme.danger_soft)
-                .border_1()
-                .border_color(theme.danger)
-                .text_color(theme.danger)
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(theme.bg_active))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    dispatch_redact(UiAction::ExecuteApplyRedactions, window, cx);
-                })
-                .child("Burn In Redactions"),
-        );
-    }
-
-    content.into_any_element()
-}
-
-fn render_selected_field(
-    field: &FormFieldInfo,
-    theme: Theme,
-    dispatch: &ActionDispatcher,
-) -> AnyElement {
-    let kind_label = field_kind_label(&field.kind);
-    let dispatch_clear_sel = dispatch.clone();
-    let dispatch_jump = dispatch.clone();
-    let page_index = field.page_index;
-
-    let value_display = match field.kind {
-        FormFieldKind::Checkbox | FormFieldKind::Radio => {
-            if field.is_checked {
-                "Checked".to_string()
-            } else {
-                "Unchecked".to_string()
-            }
-        }
-        FormFieldKind::Signature => {
-            if field.is_signed {
-                "Signed".to_string()
-            } else {
-                "Unsigned".to_string()
-            }
-        }
-        _ => field
-            .value
-            .as_deref()
-            .filter(|v| !v.is_empty())
-            .unwrap_or("Empty")
-            .to_string(),
-    };
-
-    let mut status_parts: Vec<&'static str> = Vec::new();
-    if field.is_readonly {
-        status_parts.push("Read-Only");
-    } else {
-        status_parts.push("Editable");
-    }
-    if field.is_required {
-        status_parts.push("Required");
-    }
-    if field.is_signed {
-        status_parts.push("Signed");
-    }
-    let status_summary = status_parts.join(" · ");
-
-    let mut card = div()
-        .w_full()
-        .p(px(8.0))
-        .rounded_md()
-        .bg(theme.bg_surface_elevated)
-        .border_1()
-        .border_color(theme.border_subtle)
-        .flex()
-        .flex_col()
-        .gap(px(7.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(render_section_label("FIELD NAME", theme))
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_primary)
-                        .child(field.name.clone()),
-                ),
-        )
-        .child(render_prop_row("Status", &status_summary, theme))
-        .child(render_prop_row(
-            "Page",
-            &format!("Page {}", field.page_index + 1),
+    col = col
+        .child(info_row("Page", &format!("{}", page_index + 1), theme))
+        .child(info_row("Author", annot.author.as_deref().unwrap_or("—"), theme))
+        .child(info_row(
+            "Size",
+            &format!("{:.0} × {:.0} pt", annot.rect.width(), annot.rect.height()),
             theme,
-        ))
-        .child(render_prop_row("Value", &value_display, theme));
+        ));
 
-    if let Some(tooltip) = field.tooltip.as_deref().filter(|t| !t.is_empty()) {
-        card = card.child(render_prop_row("Tooltip", tooltip, theme));
-    }
+    let contents = annot.contents.as_deref().filter(|c| !c.is_empty());
+    col = col.child(section_header("Contents", theme)).child(
+        div()
+            .w_full()
+            .px(px(10.0))
+            .text_size(px(12.0))
+            .text_color(if contents.is_some() { theme.text_primary } else { theme.text_muted })
+            .child(contents.unwrap_or("None").to_string()),
+    );
 
-    if !field.options.is_empty() {
-        let mut opts_col = div().flex().flex_col().gap(px(2.5));
-        for (idx, opt) in field.options.iter().enumerate() {
-            let is_selected = field.value.as_deref() == Some(opt.as_str());
-            let dispatch_opt = dispatch.clone();
-            let field_name = field.name.clone();
-            let opt_val = opt.clone();
-
-            opts_col = opts_col.child(
+    if styleable {
+        let swatches: [[f32; 3]; 6] = [
+            [1.0, 0.88, 0.25],
+            [0.96, 0.60, 0.20],
+            [0.22, 0.74, 0.49],
+            [0.23, 0.51, 0.96],
+            [0.94, 0.27, 0.27],
+            [0.12, 0.14, 0.18],
+        ];
+        let mut sw_row = div().w_full().px(px(10.0)).flex().flex_row().gap(px(6.0));
+        for (i, c) in swatches.into_iter().enumerate() {
+            let is_current = (0..3).all(|k| (annot.color[k] - c[k]).abs() < 0.02);
+            let d = dispatch.clone();
+            let id = annot.id.clone();
+            let opacity = annot.opacity;
+            sw_row = sw_row.child(
                 div()
-                    .id(ElementId::Name(SharedString::from(format!(
-                        "inspector-field-opt-{idx}"
-                    ))))
-                    .w_full()
-                    .px(px(7.0))
-                    .py(px(3.5))
-                    .rounded_sm()
-                    .bg(if is_selected {
-                        theme.bg_active
-                    } else {
-                        theme.bg_app
-                    })
-                    .border_1()
-                    .border_color(if is_selected {
-                        theme.text_secondary
-                    } else {
-                        theme.border_subtle
-                    })
-                    .text_size(px(11.0))
-                    .text_color(if is_selected {
-                        theme.text_primary
-                    } else {
-                        theme.text_secondary
-                    })
+                    .id(ElementId::Name(SharedString::from(format!("inspector-swatch-{i}"))))
+                    .w(px(20.0))
+                    .h(px(20.0))
+                    .rounded(px(4.0))
+                    .bg(rgb_f32_to_hsla(c))
+                    .border_2()
+                    .border_color(if is_current { theme.text_primary } else { theme.border })
                     .cursor_pointer()
-                    .hover(move |s| s.bg(theme.bg_hover))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        dispatch_opt(
-                            UiAction::UpdateFormField {
-                                name: field_name.clone(),
-                                value: opt_val.clone(),
+                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                        d(
+                            UiAction::UpdateAnnotationStyle {
+                                page_index,
+                                id: id.clone(),
+                                color: c,
+                                opacity,
                             },
-                            window,
+                            w,
                             cx,
-                        );
-                    })
-                    .child(opt.clone()),
-            );
-        }
-
-        card = card.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(render_section_label("OPTIONS", theme))
-                .child(opts_col),
-        );
-    }
-
-    let mut actions = div().flex().flex_col().gap(px(5.0));
-
-    match field.kind {
-        FormFieldKind::Checkbox | FormFieldKind::Radio => {
-            let dispatch_toggle = dispatch.clone();
-            let field_name = field.name.clone();
-            let next_checked = !field.is_checked;
-            actions = actions.child(
-                div()
-                    .id("inspector-field-toggle")
-                    .w_full()
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded_md()
-                    .bg(theme.bg_active)
-                    .border_1()
-                    .border_color(theme.border)
-                    .text_color(theme.text_primary)
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(theme.bg_hover))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        dispatch_toggle(
-                            UiAction::ToggleCheckbox {
-                                name: field_name.clone(),
-                                checked: next_checked,
-                            },
-                            window,
-                            cx,
-                        );
-                    })
-                    .child(if field.is_checked {
-                        "Uncheck Field"
-                    } else {
-                        "Check Field"
+                        )
                     }),
             );
         }
-        FormFieldKind::Signature if !field.is_signed => {
-            let dispatch_sign = dispatch.clone();
-            let field_name = field.name.clone();
-            let rect = field.rect;
-            actions = actions.child(
-                div()
-                    .id("inspector-field-sign")
-                    .w_full()
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded_md()
-                    .bg(theme.bg_active)
-                    .border_1()
-                    .border_color(theme.border)
-                    .text_color(theme.text_primary)
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(theme.bg_hover))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        dispatch_sign(
-                            UiAction::OpenModal(ModalKind::SignDocument {
-                                target_field: Some(field_name.clone()),
-                                target_page: page_index,
-                                target_rect: rect,
-                            }),
-                            window,
-                            cx,
-                        );
-                    })
-                    .child("Sign Signature Block"),
-            );
-        }
-        _ => {}
-    }
+        col = col.child(section_header("Color", theme)).child(sw_row);
 
-    if field.kind != FormFieldKind::Signature {
-        let dispatch_clear_val = dispatch.clone();
-        let field_name = field.name.clone();
-        let is_toggle = matches!(field.kind, FormFieldKind::Checkbox | FormFieldKind::Radio);
-
-        actions = actions.child(
-            div()
-                .id("inspector-field-clear-val")
-                .w_full()
-                .h(px(28.0))
-                .px(px(8.0))
-                .rounded_md()
-                .bg(theme.bg_surface_elevated)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .text_size(px(11.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_secondary)
+        let mut seg = div()
+            .mx(px(10.0))
+            .h(px(24.0))
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(theme.border)
+            .overflow_hidden()
+            .flex()
+            .flex_row();
+        for (i, pct) in [25u32, 50, 75, 100].into_iter().enumerate() {
+            let on = ((annot.opacity * 100.0).round() as i32 - pct as i32).abs() <= 2;
+            let d = dispatch.clone();
+            let id = annot.id.clone();
+            let color = annot.color;
+            let mut cell = div()
+                .id(ElementId::Name(SharedString::from(format!("inspector-opacity-{pct}"))))
+                .flex_1()
+                .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
+                .text_size(px(11.5))
+                .text_color(if on { theme.text_primary } else { theme.text_secondary })
+                .bg(if on { theme.bg_active } else { gpui::transparent_black() })
                 .cursor_pointer()
-                .hover(move |s| s.bg(theme.bg_hover).text_color(theme.text_primary))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    if is_toggle {
-                        dispatch_clear_val(
-                            UiAction::ToggleCheckbox {
-                                name: field_name.clone(),
-                                checked: false,
-                            },
-                            window,
-                            cx,
-                        );
-                    } else {
-                        dispatch_clear_val(
-                            UiAction::UpdateFormField {
-                                name: field_name.clone(),
-                                value: String::new(),
-                            },
-                            window,
-                            cx,
-                        );
-                    }
+                .hover(move |s| if on { s } else { s.bg(theme.bg_hover) })
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    d(
+                        UiAction::UpdateAnnotationStyle {
+                            page_index,
+                            id: id.clone(),
+                            color,
+                            opacity: pct as f32 / 100.0,
+                        },
+                        w,
+                        cx,
+                    )
                 })
-                .child("Clear Value"),
-        );
+                .child(format!("{pct}%"));
+            if i > 0 {
+                cell = cell.border_l_1().border_color(theme.border_subtle);
+            }
+            seg = seg.child(cell);
+        }
+        col = col.child(section_header("Opacity", theme)).child(seg);
     }
 
-    actions = actions.child(
-        div()
-            .id("inspector-field-jump")
-            .w_full()
-            .h(px(28.0))
-            .px(px(8.0))
-            .rounded_md()
-            .bg(theme.bg_surface_elevated)
-            .border_1()
-            .border_color(theme.border_subtle)
-            .text_size(px(11.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.text_primary)
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(theme.bg_hover))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                dispatch_jump(UiAction::GoToPage(page_index), window, cx);
-            })
-            .child(format!("Jump to Page {}", page_index + 1)),
-    );
-
-    div()
-        .id("inspector-selected-field-scroll")
-        .flex_1()
+    let d_jump = dispatch.clone();
+    let d_del = dispatch.clone();
+    let del_id = annot.id.clone();
+    let mut actions = div()
         .w_full()
-        .overflow_y_scroll()
-        .p(px(8.0))
+        .px(px(10.0))
+        .pt(px(14.0))
         .flex()
-        .flex_col()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(6.0))
+        .child(push_button(
+            "inspector-annot-jump",
+            format!("Go to Page {}", page_index + 1),
+            false,
+            false,
+            theme,
+            move |w, cx| d_jump(UiAction::GoToPage(page_index), w, cx),
+        ))
+        .child(push_button(
+            "inspector-annot-delete",
+            "Delete",
+            false,
+            true,
+            theme,
+            move |w, cx| {
+                d_del(UiAction::RemoveAnnotation { page_index, id: del_id.clone() }, w, cx)
+            },
+        ));
+    if is_redact {
+        let d = dispatch.clone();
+        actions = actions.child(push_button(
+            "inspector-burn-redactions",
+            "Burn In Redactions",
+            true,
+            true,
+            theme,
+            move |w, cx| d(UiAction::ExecuteApplyRedactions, w, cx),
+        ));
+    }
+    col.child(actions).into_any_element()
+}
+
+fn status_text(text: String, color: Hsla) -> AnyElement {
+    div().text_size(px(12.0)).text_color(color).child(text).into_any_element()
+}
+
+fn health_row(label: &'static str, value: AnyElement, action: Option<AnyElement>, theme: Theme) -> AnyElement {
+    div()
+        .w_full()
+        .min_h(px(26.0))
+        .px(px(10.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
         .gap(px(8.0))
+        .child(div().flex_shrink_0().text_size(px(12.0)).text_color(theme.text_muted).child(label))
         .child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_primary)
-                        .child(kind_label),
-                )
-                .child(
-                    div()
-                        .id("inspector-clear-field-selection")
-                        .px(px(5.0))
-                        .py(px(1.5))
-                        .rounded_sm()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(theme.bg_hover).text_color(theme.text_primary))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            dispatch_clear_sel(UiAction::SelectField(None), window, cx);
-                        })
-                        .child("×"),
-                ),
+                .gap(px(8.0))
+                .child(value)
+                .children(action),
         )
-        .child(card)
-        .child(actions)
+        .into_any_element()
+}
+
+fn action_row(
+    id: &'static str,
+    label: &'static str,
+    theme: Theme,
+    on_press: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .h(px(26.0))
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .text_size(px(12.0))
+        .text_color(theme.text_secondary)
+        .cursor_pointer()
+        .hover(move |s| s.bg(theme.bg_hover).text_color(theme.text_primary))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| on_press(window, cx))
+        .child(label)
         .into_any_element()
 }
 
@@ -791,787 +730,267 @@ fn render_document_health_dashboard(
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
     let has_locks = tab.security.has_any_restrictions();
-    let is_xfa = tab.xfa.is_xfa;
-    let is_portfolio = tab.portfolio.is_portfolio;
-    let redaction_count = tab
-        .annotations
-        .iter()
-        .filter(|a| a.kind == AnnotationKind::Redact)
-        .count();
+    let redaction_count = tab.annotations.iter().filter(|a| a.kind == AnnotationKind::Redact).count();
+    let editable = tab.form_fields.iter().filter(|f| f.kind != FormFieldKind::Signature).count();
+    let sigs = tab.form_fields.len() - editable;
 
-    let editable_count = tab
-        .form_fields
-        .iter()
-        .filter(|f| f.kind != FormFieldKind::Signature)
-        .count();
-    let signed_count = tab
-        .form_fields
-        .iter()
-        .filter(|f| f.kind == FormFieldKind::Signature && f.is_signed)
-        .count();
-    let unsigned_count = tab
-        .form_fields
-        .iter()
-        .filter(|f| f.kind == FormFieldKind::Signature && !f.is_signed)
-        .count();
-    let total_fields = editable_count + signed_count + unsigned_count;
-
-    let dispatch_xfa = dispatch.clone();
-    let dispatch_flatten = dispatch.clone();
-    let dispatch_nuke = dispatch.clone();
-    let dispatch_strip = dispatch.clone();
-    let dispatch_watermark = dispatch.clone();
-    let dispatch_bates = dispatch.clone();
-    let dispatch_redact = dispatch.clone();
-
-    let fields_value: AnyElement = if total_fields == 0 {
-        div()
-            .text_size(px(11.0))
-            .text_color(theme.text_muted)
-            .child("None")
-            .into_any_element()
-    } else if unsigned_count > 0 {
-        div()
-            .text_size(px(11.0))
-            .text_color(theme.text_secondary)
-            .child(format!("{total_fields} ({unsigned_count} unsigned)"))
-            .into_any_element()
-    } else if signed_count > 0 {
-        div()
-            .text_size(px(11.0))
-            .text_color(theme.text_secondary)
-            .child(format!("{total_fields} ({signed_count} signed)"))
-            .into_any_element()
-    } else {
-        div()
-            .text_size(px(11.0))
-            .text_color(theme.text_secondary)
-            .child(format!("{editable_count} editable"))
-            .into_any_element()
+    let fields_text = match (editable, sigs) {
+        (0, 0) => "None".to_string(),
+        (e, 0) => format!("{e} field{}", if e == 1 { "" } else { "s" }),
+        (0, s) => format!("{s} signature{}", if s == 1 { "" } else { "s" }),
+        (e, s) => format!("{e} fields, {s} signature{}", if s == 1 { "" } else { "s" }),
     };
 
-    let health_card = div()
-        .w_full()
-        .p(px(8.0))
-        .rounded_md()
-        .bg(theme.bg_surface_elevated)
-        .border_1()
-        .border_color(theme.border_subtle)
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .child(render_section_label("DOCUMENT HEALTH", theme))
-        // Security
-        .child(render_health_row(
-            "Security",
-            div()
-                .text_size(px(11.0))
-                .text_color(if has_locks {
-                    theme.danger
-                } else {
-                    theme.text_secondary
-                })
-                .child(if has_locks { "Locked" } else { "Unrestricted" })
-                .into_any_element(),
-            theme,
-        ))
-        // XFA
-        .child(render_health_row(
-            "XFA",
-            if is_xfa {
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(theme.warning)
-                            .child(if tab.xfa.is_dynamic_xfa {
-                                "Dynamic XFA"
-                            } else {
-                                "Static XFA"
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("inspector-quick-xfa-convert")
-                            .px(px(6.0))
-                            .py(px(1.5))
-                            .rounded_sm()
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border)
-                            .text_color(theme.text_primary)
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_active))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                dispatch_xfa(UiAction::ExecuteXfaConvert, window, cx);
-                            })
-                            .child("Convert"),
-                    )
-                    .into_any_element()
-            } else {
-                div()
-                    .text_size(px(11.0))
-                    .text_color(theme.text_secondary)
-                    .child("Standard")
-                    .into_any_element()
-            },
-            theme,
-        ))
-        // Portfolio
-        .child(render_health_row(
-            "Portfolio",
-            if is_portfolio {
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(theme.warning)
-                            .child(format!("{} files", tab.portfolio.embedded_files.len())),
-                    )
-                    .child(
-                        div()
-                            .id("inspector-quick-flatten-portfolio")
-                            .px(px(6.0))
-                            .py(px(1.5))
-                            .rounded_sm()
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border)
-                            .text_color(theme.text_primary)
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_active))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                dispatch_flatten(UiAction::ExecuteFlattenPortfolio, window, cx);
-                            })
-                            .child("Flatten"),
-                    )
-                    .into_any_element()
-            } else {
-                div()
-                    .text_size(px(11.0))
-                    .text_color(theme.text_muted)
-                    .child("None")
-                    .into_any_element()
-            },
-            theme,
-        ))
-        // Fields
-        .child(render_health_row("Fields", fields_value, theme));
-
-    let mut action_rows = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(1.0))
-        .child(render_action_row(
-            "inspector-power-nuke",
-            "Nuke PDF",
-            theme,
-            move |w, cx| dispatch_nuke(UiAction::OpenModal(ModalKind::NukeConfirm), w, cx),
-        ))
-        .child(render_action_row(
-            "inspector-power-strip",
-            "Strip All Locks",
-            theme,
-            move |w, cx| dispatch_strip(UiAction::StripAllLocks, w, cx),
-        ))
-        .child(render_action_row(
-            "inspector-power-watermark",
-            "Add Watermark",
-            theme,
-            move |w, cx| dispatch_watermark(UiAction::OpenModal(ModalKind::Watermark), w, cx),
-        ))
-        .child(render_action_row(
-            "inspector-power-bates",
-            "Bates Numbering",
-            theme,
-            move |w, cx| dispatch_bates(UiAction::OpenModal(ModalKind::BatesNumbering), w, cx),
-        ));
-
-    if redaction_count > 0 {
-        action_rows = action_rows.child(render_action_row(
-            "inspector-power-redactions",
-            "Burn In Redactions",
-            theme,
-            move |w, cx| dispatch_redact(UiAction::ExecuteApplyRedactions, w, cx),
-        ));
-    }
-
-    let power_actions = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(5.0))
-        .child(render_section_label("QUICK ACTIONS", theme))
-        .child(action_rows);
-
-    div()
-        .id("inspector-health-scroll")
-        .flex_1()
-        .w_full()
-        .overflow_y_scroll()
-        .p(px(8.0))
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(health_card)
-        .child(power_actions)
-        .into_any_element()
-}
-
-fn render_health_row(label: &'static str, right: AnyElement, theme: Theme) -> AnyElement {
-    div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(6.0))
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(theme.text_muted)
-                .child(label),
-        )
-        .child(right)
-        .into_any_element()
-}
-
-fn render_action_row(
-    id: &'static str,
-    label: &'static str,
-    theme: Theme,
-    on_press: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .w_full()
-        .h(px(28.0))
-        .px_2()
-        .rounded_sm()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(6.0))
-        .text_color(theme.text_secondary)
-        .cursor_pointer()
-        .hover(move |s| s.bg(theme.bg_hover).text_color(theme.text_primary))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            on_press(window, cx);
+    let (d_xfa, d_flat) = (dispatch.clone(), dispatch.clone());
+    let xfa_action = tab.xfa.is_xfa.then(|| {
+        push_button("inspector-quick-xfa-convert", "Convert", false, false, theme, move |w, cx| {
+            d_xfa(UiAction::ExecuteXfaConvert, w, cx)
         })
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(12.0))
-                .text_color(theme.text_muted)
-                .child("›"),
-        )
-        .into_any_element()
+    });
+    let portfolio_action = tab.portfolio.is_portfolio.then(|| {
+        push_button("inspector-quick-flatten-portfolio", "Flatten", false, false, theme, move |w, cx| {
+            d_flat(UiAction::ExecuteFlattenPortfolio, w, cx)
+        })
+    });
+
+    let (d_nuke, d_strip, d_wm, d_bates, d_redact) = (
+        dispatch.clone(),
+        dispatch.clone(),
+        dispatch.clone(),
+        dispatch.clone(),
+        dispatch.clone(),
+    );
+
+    let mut col = scroll_col("inspector-health-scroll")
+        .child(section_header("Document", theme))
+        .child(health_row(
+            "Security",
+            status_text(
+                if has_locks { "Locked".into() } else { "Unrestricted".into() },
+                if has_locks { theme.warning } else { theme.text_primary },
+            ),
+            None,
+            theme,
+        ))
+        .child(health_row(
+            "XFA",
+            status_text(
+                if !tab.xfa.is_xfa {
+                    "None".into()
+                } else if tab.xfa.is_dynamic_xfa {
+                    "Dynamic".into()
+                } else {
+                    "Static".into()
+                },
+                if tab.xfa.is_xfa { theme.warning } else { theme.text_primary },
+            ),
+            xfa_action,
+            theme,
+        ))
+        .child(health_row(
+            "Portfolio",
+            status_text(
+                if tab.portfolio.is_portfolio {
+                    format!("{} files", tab.portfolio.embedded_files.len())
+                } else {
+                    "None".into()
+                },
+                theme.text_primary,
+            ),
+            portfolio_action,
+            theme,
+        ))
+        .child(health_row("Forms", status_text(fields_text, theme.text_primary), None, theme))
+        .child(section_header("Actions", theme))
+        .child(action_row("inspector-power-nuke", "Nuke PDF…", theme, move |w, cx| {
+            d_nuke(UiAction::OpenModal(ModalKind::NukeConfirm), w, cx)
+        }))
+        .child(action_row("inspector-power-strip", "Strip All Locks", theme, move |w, cx| {
+            d_strip(UiAction::StripAllLocks, w, cx)
+        }))
+        .child(action_row("inspector-power-watermark", "Add Watermark…", theme, move |w, cx| {
+            d_wm(UiAction::OpenModal(ModalKind::Watermark), w, cx)
+        }))
+        .child(action_row("inspector-power-bates", "Bates Numbering…", theme, move |w, cx| {
+            d_bates(UiAction::OpenModal(ModalKind::BatesNumbering), w, cx)
+        }));
+    if redaction_count > 0 {
+        col = col.child(action_row("inspector-power-redactions", "Burn In Redactions", theme, move |w, cx| {
+            d_redact(UiAction::ExecuteApplyRedactions, w, cx)
+        }));
+    }
+    col.into_any_element()
 }
 
 // ============================================================================
-// Tab 2: Form Fields
+// Tab 2: Forms
 // ============================================================================
+
+fn field_value_preview(field: &FormFieldInfo) -> String {
+    match field.kind {
+        FormFieldKind::Checkbox | FormFieldKind::Radio => {
+            if field.is_checked { "Checked".into() } else { "Unchecked".into() }
+        }
+        FormFieldKind::Signature => {
+            if field.is_signed { "Signed".into() } else { "Unsigned".into() }
+        }
+        _ => field.value.as_deref().filter(|v| !v.is_empty()).unwrap_or("Empty").to_string(),
+    }
+}
 
 fn render_form_fields_tab(
+    state: &WorkspaceState,
     tab: &DocumentTab,
-    theme: Theme,
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
+    let theme = state.theme;
     if tab.form_fields.is_empty() {
-        return render_empty_state(
-            "No Form Fields",
-            "This PDF has no interactive AcroForm fields or signature blocks.",
-            theme,
-        );
+        return render_empty_state("No Form Fields", "This PDF has no interactive fields.", theme);
     }
 
-    let unsigned_sigs: Vec<&FormFieldInfo> = tab
-        .form_fields
-        .iter()
-        .filter(|f| f.kind == FormFieldKind::Signature && !f.is_signed)
-        .collect();
-    let signed_sigs: Vec<&FormFieldInfo> = tab
-        .form_fields
-        .iter()
-        .filter(|f| f.kind == FormFieldKind::Signature && f.is_signed)
-        .collect();
-    let editable_fields: Vec<&FormFieldInfo> = tab
-        .form_fields
-        .iter()
-        .filter(|f| f.kind != FormFieldKind::Signature)
-        .collect();
+    let mut col = scroll_col("inspector-forms-scroll");
+    let groups: [(&'static str, bool); 2] = [("Fields", false), ("Signatures", true)];
+    for (title, sig_group) in groups {
+        let fields: Vec<(usize, &FormFieldInfo)> = tab
+            .form_fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| (f.kind == FormFieldKind::Signature) == sig_group)
+            .collect();
+        if fields.is_empty() {
+            continue;
+        }
+        col = col.child(section_header(format!("{title} ({})", fields.len()), theme));
+        for (idx, field) in fields {
+            let selected = tab.selected_field_name.as_deref() == Some(field.name.as_str());
+            let d = dispatch.clone();
+            let name = field.name.clone();
+            let page_index = field.page_index;
+            let preview = field_value_preview(field);
+            let muted_preview = matches!(preview.as_str(), "Empty" | "Unsigned" | "Unchecked");
 
-    let mut content = div()
-        .id("inspector-forms-scroll")
-        .flex_1()
-        .w_full()
-        .overflow_y_scroll()
-        .p(px(8.0))
-        .flex()
-        .flex_col()
-        .gap(px(10.0));
-
-    // Group 1: Unsigned Signature Blocks
-    if !unsigned_sigs.is_empty() {
-        let mut group = div().flex().flex_col().gap(px(5.0)).child(
-            div()
+            let row = div()
+                .id(ElementId::Name(SharedString::from(format!("inspector-field-row-{idx}"))))
+                .w_full()
+                .min_h(px(26.0))
+                .px(px(10.0))
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(render_section_label("UNSIGNED SIGNATURES", theme))
+                .gap(px(8.0))
+                .bg(if selected { theme.bg_active } else { gpui::transparent_black() })
+                .cursor_pointer()
+                .hover(move |s| if selected { s } else { s.bg(theme.bg_hover) })
+                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                    d(UiAction::GoToPage(page_index), w, cx);
+                    d(UiAction::SelectField(Some(name.clone())), w, cx);
+                })
                 .child(
                     div()
-                        .text_size(px(10.0))
-                        .text_color(theme.text_muted)
-                        .child(unsigned_sigs.len().to_string()),
-                ),
-        );
-
-        for (idx, field) in unsigned_sigs.iter().enumerate() {
-            let is_selected = tab.selected_field_name.as_deref() == Some(field.name.as_str());
-            let dispatch_select = dispatch.clone();
-            let dispatch_sign = dispatch.clone();
-            let field_name_sel = field.name.clone();
-            let field_name_sign = field.name.clone();
-            let page_index = field.page_index;
-            let rect = field.rect;
-
-            group = group.child(
-                div()
-                    .w_full()
-                    .p(px(7.0))
-                    .rounded_md()
-                    .bg(if is_selected {
-                        theme.bg_active
-                    } else {
-                        theme.bg_surface_elevated
-                    })
-                    .border_1()
-                    .border_color(if is_selected {
-                        theme.text_secondary
-                    } else {
-                        theme.border_subtle
-                    })
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .id(ElementId::Name(SharedString::from(format!(
-                                "inspector-unsigned-sig-row-{idx}"
-                            ))))
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.5))
-                            .cursor_pointer()
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                dispatch_select(UiAction::GoToPage(page_index), window, cx);
-                                dispatch_select(
-                                    UiAction::SelectField(Some(field_name_sel.clone())),
-                                    window,
-                                    cx,
-                                );
-                            })
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(field.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(9.5))
-                                    .text_color(theme.text_muted)
-                                    .child(format!("Page {} · Unsigned", page_index + 1)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(ElementId::Name(SharedString::from(format!(
-                                "inspector-unsigned-sig-btn-{idx}"
-                            ))))
-                            .flex_shrink_0()
-                            .px(px(7.0))
-                            .py(px(3.0))
-                            .rounded_sm()
-                            .bg(theme.bg_surface)
-                            .border_1()
-                            .border_color(theme.border)
-                            .text_color(theme.text_primary)
-                            .text_size(px(10.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(theme.bg_active))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                dispatch_sign(
-                                    UiAction::OpenModal(ModalKind::SignDocument {
-                                        target_field: Some(field_name_sign.clone()),
-                                        target_page: page_index,
-                                        target_rect: rect,
-                                    }),
-                                    window,
-                                    cx,
-                                );
-                            })
-                            .child("Sign"),
-                    ),
-            );
-        }
-
-        content = content.child(group);
-    }
-
-    // Group 2: Signed Signatures
-    if !signed_sigs.is_empty() {
-        let mut group = div().flex().flex_col().gap(px(5.0)).child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(render_section_label("SIGNED SIGNATURES", theme))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(12.0))
+                        .text_color(if selected { theme.text_primary } else { theme.text_secondary })
+                        .child(field.name.clone()),
+                )
                 .child(
                     div()
-                        .text_size(px(10.0))
-                        .text_color(theme.text_muted)
-                        .child(signed_sigs.len().to_string()),
-                ),
-        );
-
-        for (idx, field) in signed_sigs.iter().enumerate() {
-            let is_selected = tab.selected_field_name.as_deref() == Some(field.name.as_str());
-            let dispatch_select = dispatch.clone();
-            let field_name = field.name.clone();
-            let page_index = field.page_index;
-
-            group = group.child(
-                div()
-                    .id(ElementId::Name(SharedString::from(format!(
-                        "inspector-signed-sig-row-{idx}"
-                    ))))
-                    .w_full()
-                    .p(px(7.0))
-                    .rounded_md()
-                    .bg(if is_selected {
-                        theme.bg_active
-                    } else {
-                        theme.bg_surface_elevated
-                    })
-                    .border_1()
-                    .border_color(if is_selected {
-                        theme.text_secondary
-                    } else {
-                        theme.border_subtle
-                    })
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(5.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(theme.bg_hover))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        dispatch_select(UiAction::GoToPage(page_index), window, cx);
-                        dispatch_select(
-                            UiAction::SelectField(Some(field_name.clone())),
-                            window,
-                            cx,
-                        );
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.5))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(field.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(9.5))
-                                    .text_color(theme.text_muted)
-                                    .child(format!("Page {}", page_index + 1)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(px(9.5))
-                            .text_color(theme.text_muted)
-                            .child("Signed"),
-                    ),
-            );
-        }
-
-        content = content.child(group);
-    }
-
-    // Group 3: Editable Form Fields
-    if !editable_fields.is_empty() {
-        let mut group = div().flex().flex_col().gap(px(5.0)).child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .child(render_section_label("EDITABLE FIELDS", theme))
-                .child(
+                        .max_w(px(96.0))
+                        .flex_shrink_0()
+                        .truncate()
+                        .text_size(px(11.0))
+                        .text_color(if muted_preview { theme.text_muted } else { theme.text_secondary })
+                        .child(preview),
+                );
+            col = col.child(row);
+            if selected {
+                col = col.child(
                     div()
-                        .text_size(px(10.0))
-                        .text_color(theme.text_muted)
-                        .child(editable_fields.len().to_string()),
-                ),
-        );
-
-        for (idx, field) in editable_fields.iter().enumerate() {
-            let is_selected = tab.selected_field_name.as_deref() == Some(field.name.as_str());
-            let kind_label = field_kind_label(&field.kind);
-            let dispatch_select = dispatch.clone();
-            let field_name = field.name.clone();
-            let page_index = field.page_index;
-
-            let value_preview = match field.kind {
-                FormFieldKind::Checkbox | FormFieldKind::Radio => {
-                    if field.is_checked {
-                        "✓ Checked".to_string()
-                    } else {
-                        "☐ Unchecked".to_string()
-                    }
-                }
-                _ => field
-                    .value
-                    .as_deref()
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or("Empty")
-                    .to_string(),
-            };
-
-            group = group.child(
-                div()
-                    .id(ElementId::Name(SharedString::from(format!(
-                        "inspector-editable-field-row-{idx}"
-                    ))))
-                    .w_full()
-                    .p(px(7.0))
-                    .rounded_md()
-                    .bg(if is_selected {
-                        theme.bg_active
-                    } else {
-                        theme.bg_surface_elevated
-                    })
-                    .border_1()
-                    .border_color(if is_selected {
-                        theme.text_secondary
-                    } else {
-                        theme.border_subtle
-                    })
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(theme.bg_hover))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        dispatch_select(UiAction::GoToPage(page_index), window, cx);
-                        dispatch_select(
-                            UiAction::SelectField(Some(field_name.clone())),
-                            window,
-                            cx,
-                        );
-                    })
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(5.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.text_primary)
-                                    .child(field.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(9.5))
-                                    .text_color(theme.text_muted)
-                                    .child(kind_label),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(5.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .text_size(px(10.0))
-                                    .text_color(theme.text_secondary)
-                                    .child(value_preview),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(9.5))
-                                    .text_color(theme.text_muted)
-                                    .child(if field.is_readonly {
-                                        format!("P{} · RO", page_index + 1)
-                                    } else {
-                                        format!("P{}", page_index + 1)
-                                    }),
-                            ),
-                    ),
-            );
+                        .w_full()
+                        .bg(theme.bg_surface)
+                        .border_b_1()
+                        .border_color(theme.border_subtle)
+                        .child(render_field_editor(state, tab, field, dispatch)),
+                );
+            }
         }
-
-        content = content.child(group);
     }
-
-    content.into_any_element()
+    col.into_any_element()
 }
 
 // ============================================================================
-// Tab 3: Metadata
+// Tab 3: Info (editable metadata)
 // ============================================================================
 
-fn render_metadata_tab(tab: &DocumentTab, theme: Theme) -> AnyElement {
+fn render_metadata_tab(
+    state: &WorkspaceState,
+    tab: &DocumentTab,
+    dispatch: &ActionDispatcher,
+) -> AnyElement {
+    let theme = state.theme;
     let meta = &tab.metadata;
     let source_path = tab
         .path
         .as_ref()
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "In-Memory / Unsaved".to_string());
+        .unwrap_or_else(|| "Not saved".to_string());
+    let page_count = if meta.page_count > 0 { meta.page_count } else { tab.page_infos.len() };
+    let file_size = if meta.file_size_bytes > 0 { meta.file_size_bytes } else { tab.doc.raw_bytes.len() as u64 };
+    let pdf_version = if meta.pdf_version.is_empty() { "—".to_string() } else { meta.pdf_version.clone() };
 
-    let page_count = if meta.page_count > 0 {
-        meta.page_count
-    } else {
-        tab.page_infos.len()
-    };
-    let file_size = if meta.file_size_bytes > 0 {
-        meta.file_size_bytes
-    } else {
-        tab.doc.raw_bytes.len() as u64
-    };
-    let pdf_version = if meta.pdf_version.is_empty() {
-        "—".to_string()
-    } else {
-        format!("PDF {}", meta.pdf_version)
-    };
-
-    let rows: Vec<(&'static str, String)> = vec![
-        ("Title", opt_str(&meta.title)),
-        ("Author", opt_str(&meta.author)),
-        ("Subject", opt_str(&meta.subject)),
-        ("Keywords", opt_str(&meta.keywords)),
-        ("Creator", opt_str(&meta.creator)),
-        ("Producer", opt_str(&meta.producer)),
-        ("Created", opt_str(&meta.creation_date)),
-        ("Modified", opt_str(&meta.mod_date)),
-        ("PDF Version", pdf_version),
-        ("Page Count", page_count.to_string()),
-        ("File Size", format_bytes(file_size)),
-        ("Source Path", source_path),
+    let draft = &state.meta_draft;
+    let inputs: [(&'static str, TextTarget, &str); 4] = [
+        ("Title", TextTarget::MetaTitle, &draft[0]),
+        ("Author", TextTarget::MetaAuthor, &draft[1]),
+        ("Subject", TextTarget::MetaSubject, &draft[2]),
+        ("Keywords", TextTarget::MetaKeywords, &draft[3]),
     ];
 
-    div()
-        .id("inspector-metadata-scroll")
-        .flex_1()
-        .w_full()
-        .overflow_y_scroll()
-        .p(px(8.0))
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .child(render_section_label("DOCUMENT INFO", theme))
-        .child(
+    let mut form = div().w_full().px(px(10.0)).flex().flex_col().gap(px(8.0));
+    for (label, target, value) in inputs {
+        form = form.child(
             div()
                 .w_full()
-                .rounded_md()
-                .bg(theme.bg_surface_elevated)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .overflow_hidden()
                 .flex()
                 .flex_col()
-                .children(rows.into_iter().enumerate().map(|(i, (k, v))| {
-                    let mut row = div()
-                        .w_full()
-                        .px(px(8.0))
-                        .py(px(5.5))
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.5));
-                    if i > 0 {
-                        row = row.border_t_1().border_color(theme.border_subtle);
-                    }
-                    row.child(
-                        div()
-                            .text_size(px(9.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_muted)
-                            .child(k),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(if v == "—" {
-                                theme.text_muted
-                            } else {
-                                theme.text_primary
-                            })
-                            .child(v),
-                    )
-                })),
-        )
+                .gap(px(3.0))
+                .child(div().text_size(px(11.0)).text_color(theme.text_muted).child(label))
+                .child(text_input(state, target, value, label, dispatch.clone())),
+        );
+    }
+    let dirty = {
+        let o = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
+        o(&draft[0]) != meta.title
+            || o(&draft[1]) != meta.author
+            || o(&draft[2]) != meta.subject
+            || o(&draft[3]) != meta.keywords
+    };
+    let d_apply = dispatch.clone();
+    form = form.child(
+        div().w_full().flex().flex_row().justify_end().child(push_button(
+            "inspector-meta-apply",
+            "Apply",
+            dirty,
+            false,
+            theme,
+            move |w, cx| d_apply(UiAction::ApplyMetadataDraft, w, cx),
+        )),
+    );
+
+    scroll_col("inspector-metadata-scroll")
+        .child(section_header("Properties", theme))
+        .child(form)
+        .child(section_header("Details", theme))
+        .child(info_row("Creator", &opt_str(&meta.creator), theme))
+        .child(info_row("Producer", &opt_str(&meta.producer), theme))
+        .child(info_row("Created", &opt_str(&meta.creation_date), theme))
+        .child(info_row("Modified", &opt_str(&meta.mod_date), theme))
+        .child(info_row("PDF Version", &pdf_version, theme))
+        .child(info_row("Pages", &page_count.to_string(), theme))
+        .child(info_row("File Size", &format_bytes(file_size), theme))
+        .child(info_row("Location", &source_path, theme))
         .into_any_element()
 }
 
@@ -1618,42 +1037,6 @@ fn rgb_f32_to_hsla(c: [f32; 3]) -> Hsla {
         a: 1.0,
     }
     .into()
-}
-
-fn render_section_label(label: &'static str, theme: Theme) -> AnyElement {
-    div()
-        .text_size(px(9.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.text_muted)
-        .child(label)
-        .into_any_element()
-}
-
-fn render_prop_row(label: &'static str, value: &str, theme: Theme) -> AnyElement {
-    div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(6.0))
-        .text_size(px(11.0))
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_color(theme.text_muted)
-                .child(label),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .text_right()
-                .text_color(theme.text_primary)
-                .child(value.to_string()),
-        )
-        .into_any_element()
 }
 
 fn render_empty_state(title: &'static str, detail: &'static str, theme: Theme) -> AnyElement {

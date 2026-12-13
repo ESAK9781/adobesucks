@@ -1,3 +1,4 @@
+mod actions_panels;
 pub mod brand;
 pub mod canvas;
 pub mod inspector;
@@ -5,6 +6,7 @@ mod actions_modals;
 pub mod modals;
 pub mod overlays;
 pub mod palette;
+pub mod panel_ui;
 pub mod platform;
 pub mod sidebar;
 pub mod state;
@@ -611,48 +613,10 @@ impl UnbindPdfApp {
                     self.handle_action(UiAction::RotatePage(page, delta), window, cx);
                 }
             }
-            UiAction::RotatePage(page, delta) => {
-                self.edit_tab("Rotate page", cx, |doc| pdf_engine::pages::rotate_page(&mut doc.doc, page, delta));
-            }
-            UiAction::DeletePage(page) => {
-                if self.state.current_tab().map(|t| t.page_infos.len()).unwrap_or(0) <= 1 {
-                    self.toast(ToastKind::Warning, "Can't delete the only page", None, cx);
-                } else if self
-                    .edit_tab("Delete page", cx, |doc| pdf_engine::pages::delete_pages(&mut doc.doc, &[page]))
-                    .is_some()
-                {
-                    self.toast(ToastKind::Success, format!("Deleted page {}", page + 1), None, cx);
-                }
-            }
-            UiAction::MovePage { from, to } => {
-                let Some(count) = self.state.current_tab().map(|t| t.page_infos.len()) else { return };
-                if from >= count || to >= count || from == to {
-                    return;
-                }
-                let mut order: Vec<usize> = (0..count).collect();
-                let moved = order.remove(from);
-                order.insert(to, moved);
-                if self
-                    .edit_tab("Move page", cx, |doc| pdf_engine::pages::reorder_pages(&mut doc.doc, &order))
-                    .is_some()
-                {
-                    self.go_to_page(to);
-                }
-            }
-            UiAction::InsertBlankPage(at) => {
-                let (w, h) = self
-                    .state
-                    .current_tab()
-                    .and_then(|t| t.page_infos.get(t.current_page))
-                    .map(|i| (i.width_pt, i.height_pt))
-                    .unwrap_or((612.0, 792.0));
-                if self
-                    .edit_tab("Insert page", cx, |doc| pdf_engine::pages::insert_blank_page(&mut doc.doc, at, w, h))
-                    .is_some()
-                {
-                    self.go_to_page(at);
-                }
-            }
+            UiAction::RotatePage(page, delta) => self.rotate_pages_impl(vec![page], delta, cx),
+            UiAction::DeletePage(page) => self.delete_pages_impl(vec![page], cx),
+            UiAction::MovePage { from, to } => self.move_page_impl(from, to, cx),
+            UiAction::InsertBlankPage(at) => self.insert_blank_impl(at, cx),
 
             // ---- Power tools ---------------------------------------------------
             UiAction::StripAllLocks => {
@@ -920,11 +884,24 @@ impl UnbindPdfApp {
                         Some(UiAction::ExecuteSign)
                     }
                     TextTarget::ExportPages => Some(UiAction::ExecuteExportImages),
+                    other => self.panel_submit_action(other),
                 };
                 if let Some(a) = submit {
                     self.handle_action(a, window, cx);
                 }
             }
+            a @ (UiAction::SelectPage { .. }
+            | UiAction::OpenPageMenu { .. }
+            | UiAction::ClosePageMenu
+            | UiAction::RotateSelectedPages(_)
+            | UiAction::DeleteSelectedPages
+            | UiAction::ExtractSelectedPages
+            | UiAction::SaveAttachment(_)
+            | UiAction::OpenAttachment(_)
+            | UiAction::UpdateAnnotationStyle { .. }
+            | UiAction::ToggleOutlineNode(_)
+            | UiAction::SetPanelWidth { .. }
+            | UiAction::ApplyMetadataDraft) => self.handle_panel_action(a, window, cx),
             UiAction::ShowToast(kind, title, detail) => self.toast(kind, title, detail, cx),
             UiAction::OpenModal(kind) => self.open_modal(kind, cx),
             UiAction::CloseModal => {
@@ -1233,7 +1210,8 @@ impl UnbindPdfApp {
                         .iter()
                         .find(|a| a.id == id)
                         .map(|a| UiAction::RemoveAnnotation { page_index: a.page_index, id })
-                }),
+                })
+                .or_else(|| actions_panels::delete_pages_key_action(&self.state)),
             _ => None,
         };
         if let Some(a) = action {
@@ -1245,6 +1223,7 @@ impl UnbindPdfApp {
 
 impl Render for UnbindPdfApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_panels();
         self.scale_factor = window.scale_factor();
         let vp = window.viewport_size();
         self.viewport = (f32::from(vp.width), f32::from(vp.height));
