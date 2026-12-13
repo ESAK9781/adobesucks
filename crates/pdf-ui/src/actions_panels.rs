@@ -227,12 +227,12 @@ impl UnbindPdfApp {
                 self.go_to_page(page);
             }
             UiAction::OpenPageMenu { page, x, y } => {
-                if let Some(tab) = self.state.current_tab_mut() {
-                    if !tab.selected_pages.contains(&page) {
-                        tab.selected_pages.clear();
-                        tab.selected_pages.insert(page);
-                        tab.page_anchor = Some(page);
-                    }
+                if let Some(tab) = self.state.current_tab_mut()
+                    && !tab.selected_pages.contains(&page)
+                {
+                    tab.selected_pages.clear();
+                    tab.selected_pages.insert(page);
+                    tab.page_anchor = Some(page);
                 }
                 self.go_to_page(page);
                 self.state.page_menu = Some((page, x, y));
