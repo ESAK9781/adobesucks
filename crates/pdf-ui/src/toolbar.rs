@@ -115,6 +115,8 @@ impl GhostStyle {
 struct TextTip {
     text: SharedString,
     theme: Theme,
+    /// Optional muted second line (e.g. the containing folder).
+    detail: Option<SharedString>,
 }
 
 impl Render for TextTip {
@@ -130,6 +132,11 @@ impl Render for TextTip {
             .text_xs()
             .text_color(self.theme.text_primary)
             .child(self.text.clone())
+            .children(
+                self.detail
+                    .clone()
+                    .map(|d| div().text_color(self.theme.text_muted).child(d)),
+            )
     }
 }
 
@@ -175,7 +182,7 @@ fn button(
         let theme = style.theme;
         el = el.tooltip(move |_, cx| {
             let text = SharedString::from(text.clone());
-            cx.new(|_| TextTip { text, theme }).into()
+            cx.new(|_| TextTip { text, theme, detail: None }).into()
         });
     }
     el.child(label.into())
@@ -285,8 +292,33 @@ fn render_tab_bar(state: &WorkspaceState, dispatch: &ActionDispatcher, width: f3
             );
         }
 
+        // Hover tooltip: full file name, plus the folder it lives in.
+        let tip_name: SharedString = tab
+            .path
+            .as_deref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| tab.title.to_string())
+            .into();
+        let tip_dir: Option<SharedString> = tab
+            .path
+            .as_deref()
+            .and_then(|p| p.parent())
+            .map(|d| {
+                let d = d.display().to_string();
+                match std::env::var("HOME") {
+                    Ok(h) if !h.is_empty() && d.starts_with(&h) => format!("~{}", &d[h.len()..]),
+                    _ => d,
+                }
+                .into()
+            });
+
         let tab_el = div()
             .id(("doc-tab", idx))
+            .tooltip(move |_, cx| {
+                let (text, detail) = (tip_name.clone(), tip_dir.clone());
+                cx.new(|_| TextTip { text, theme, detail }).into()
+            })
             .debug_selector(move || format!("doc-tab-{idx}"))
             .group(group)
             .flex()
@@ -362,7 +394,7 @@ fn render_tab_bar(state: &WorkspaceState, dispatch: &ActionDispatcher, width: f3
             .hover(move |s| s.border_color(theme.border).text_color(theme.text_primary))
             .tooltip(move |_, cx| {
                 let text = SharedString::from("Command palette: run any command by name");
-                cx.new(|_| TextTip { text, theme }).into()
+                cx.new(|_| TextTip { text, theme, detail: None }).into()
             })
             .on_click(move |_ev, window, cx| {
                 palette_dispatch(UiAction::OpenModal(ModalKind::CommandPalette), window, cx);

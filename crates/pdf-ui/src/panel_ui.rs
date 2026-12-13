@@ -206,3 +206,89 @@ pub fn info_row(label: &'static str, value: &str, theme: Theme) -> AnyElement {
         )
         .into_any_element()
 }
+
+/// Drag payload for the overlay scrollbar thumb.
+#[derive(Clone)]
+pub struct ScrollbarDrag {
+    /// Which scrollbar is being dragged (several can exist).
+    pub id: &'static str,
+}
+
+/// Thin overlay scrollbar for a `track_scroll`ed list. It fades in while the pointer is over
+/// the list's `group` (or the bar itself); click anywhere on the track to jump there, drag to
+/// scrub. Renders nothing when the content fits.
+pub fn overlay_scrollbar(
+    id: &'static str,
+    group: &'static str,
+    handle: &gpui::ScrollHandle,
+    theme: Theme,
+) -> AnyElement {
+    let bounds = handle.bounds();
+    let view_h = f32::from(bounds.size.height);
+    let max = f32::from(handle.max_offset().y);
+    if view_h <= 1.0 || max <= 0.5 {
+        return div().into_any_element();
+    }
+    let content_h = view_h + max;
+    let thumb_h = (view_h * view_h / content_h).clamp(28.0, view_h);
+    let travel = (view_h - thumb_h).max(1.0);
+    let scrolled = (-f32::from(handle.offset().y)).clamp(0.0, max);
+    let thumb_top = scrolled / max * travel;
+
+    // Map a window y coordinate to a scroll offset, centring the thumb on the pointer.
+    let scroll_to = {
+        let handle = handle.clone();
+        move |y: f32| {
+            let b = handle.bounds();
+            let vh = f32::from(b.size.height);
+            let max = f32::from(handle.max_offset().y);
+            if vh <= 1.0 || max <= 0.0 {
+                return;
+            }
+            let th = (vh * vh / (vh + max)).clamp(28.0, vh);
+            let frac = ((y - f32::from(b.origin.y) - th / 2.0) / (vh - th).max(1.0)).clamp(0.0, 1.0);
+            let mut off = handle.offset();
+            off.y = px(-(frac * max));
+            handle.set_offset(off);
+        }
+    };
+    let scroll_on_down = scroll_to.clone();
+
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(px(1.0))
+        .w(px(10.0))
+        .opacity(0.0)
+        .group_hover(group, |s| s.opacity(1.0))
+        .hover(|s| s.opacity(1.0))
+        .cursor_default()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+            cx.stop_propagation();
+            scroll_on_down(f32::from(ev.position.y));
+            window.refresh();
+        })
+        .on_drag(ScrollbarDrag { id }, |_, _, _, cx| cx.new(|_| EmptyGhost))
+        .on_drag_move::<ScrollbarDrag>(move |ev, window, cx| {
+            if ev.drag(cx).id != id {
+                return;
+            }
+            scroll_to(f32::from(ev.event.position.y));
+            window.refresh();
+        })
+        .child(
+            div()
+                .absolute()
+                .right(px(2.0))
+                .top(px(thumb_top))
+                .w(px(6.0))
+                .h(px(thumb_h))
+                .rounded(px(3.0))
+                .bg(theme.text_muted.opacity(0.55))
+                .hover(move |s| s.bg(theme.text_secondary.opacity(0.8))),
+        )
+        .into_any_element()
+}

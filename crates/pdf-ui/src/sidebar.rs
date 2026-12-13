@@ -46,7 +46,7 @@ pub fn render_sidebar(state: &WorkspaceState, dispatch: ActionDispatcher) -> Any
         ),
         Some(doc_tab) => match state.sidebar_tab {
             SidebarTab::Thumbnails => {
-                render_thumbnails_tab(doc_tab, state.sidebar_width, theme, &dispatch)
+                render_thumbnails_tab(doc_tab, state.sidebar_width, theme, &dispatch, &state.thumbs_scroll)
             }
             SidebarTab::Outline => render_outline_tab(doc_tab, theme, &dispatch),
             SidebarTab::Attachments => render_attachments_tab(doc_tab, theme, &dispatch),
@@ -247,6 +247,7 @@ fn render_thumbnails_tab(
     sidebar_width: f32,
     theme: Theme,
     dispatch: &ActionDispatcher,
+    scroll: &gpui::ScrollHandle,
 ) -> AnyElement {
     let page_count = tab.page_infos.len();
     let insert_at = if page_count == 0 {
@@ -299,6 +300,7 @@ fn render_thumbnails_tab(
         .min_h(px(0.0))
         .w_full()
         .overflow_y_scroll()
+        .track_scroll(scroll)
         .px(px(8.0))
         .py(px(4.0))
         .flex()
@@ -436,7 +438,24 @@ fn render_thumbnails_tab(
         .flex()
         .flex_col()
         .child(header)
-        .child(list)
+        .child(
+            // List + hover scrollbar overlay for fast scrubbing through long documents.
+            div()
+                .group("sidebar-thumbs")
+                .relative()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(list)
+                .child(crate::panel_ui::overlay_scrollbar(
+                    "sidebar-thumbs-scrollbar",
+                    "sidebar-thumbs",
+                    scroll,
+                    theme,
+                )),
+        )
         .child(footer)
         .into_any_element()
 }

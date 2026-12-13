@@ -650,6 +650,8 @@ impl TextTarget {
 
 /// Root shared state of the UnbindPDF desktop application.
 pub struct WorkspaceState {
+    /// Scroll position of the page-thumbnail list (drives its hover scrollbar).
+    pub thumbs_scroll: gpui::ScrollHandle,
     pub theme: Theme,
     pub tabs: Vec<DocumentTab>,
     pub active_tab: usize,
@@ -701,6 +703,7 @@ pub const PANEL_MAX_WIDTH: f32 = 400.0;
 impl Default for WorkspaceState {
     fn default() -> Self {
         Self {
+            thumbs_scroll: gpui::ScrollHandle::new(),
             theme: Theme::dark(),
             tabs: Vec::new(),
             active_tab: 0,
