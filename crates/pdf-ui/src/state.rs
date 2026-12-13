@@ -389,6 +389,12 @@ pub enum UiAction {
     FocusText(Option<TextTarget>),
     /// Enter pressed inside the focused text input.
     SubmitText(TextTarget),
+
+    // ---- chrome / app-level (toolbar, palette, menus) ----
+    /// Highlight a command-palette row (mouse hover).
+    PaletteSelect(usize),
+    /// Open / close the ribbon "More" overflow menu.
+    SetRibbonMenu(bool),
 }
 
 /// Every editable single-line text input in the app. Keystrokes are routed to
@@ -427,6 +433,9 @@ pub struct WorkspaceState {
     pub active_color: [f32; 3],
     /// Text input that currently receives typed characters.
     pub text_focus: Option<TextTarget>,
+
+    // ---- chrome / app-level ----
+    pub ribbon_menu_open: bool,
 }
 
 impl Default for WorkspaceState {
@@ -448,6 +457,7 @@ impl Default for WorkspaceState {
             recent_files: Vec::new(),
             active_color: [1.0, 0.88, 0.25], // warm highlight yellow
             text_focus: None,
+            ribbon_menu_open: false,
         }
     }
 }

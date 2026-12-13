@@ -1,6 +1,6 @@
 use crate::brand::{APP_NAME, logo_image};
 use crate::state::{
-    ActionDispatcher, ModalKind, ReadingMode, ToastKind, UiAction, ViewMode, WorkspaceState,
+    ActionDispatcher, ModalKind, ReadingMode, ToastKind, ToolMode, UiAction, ViewMode, WorkspaceState,
 };
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -14,7 +14,6 @@ pub struct CommandItem {
     pub id: &'static str,
     pub title: &'static str,
     pub category: &'static str,
-    pub shortcut: &'static str,
     pub keywords: &'static str,
 }
 
@@ -22,222 +21,237 @@ pub struct CommandItem {
 pub static COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: "file.open",
-        title: "Open PDF...",
+        title: "Open...",
         category: "File",
-        shortcut: "⌘O",
         keywords: "load browse document file import",
     },
     CommandItem {
         id: "file.save",
         title: "Save Document",
         category: "File",
-        shortcut: "⌘S",
         keywords: "write export commit changes",
     },
     CommandItem {
         id: "file.save_as",
         title: "Save Document As...",
         category: "File",
-        shortcut: "⇧⌘S",
         keywords: "copy export rename saveas",
     },
     CommandItem {
         id: "power.strip_locks",
         title: "Strip All Security Locks",
         category: "Power",
-        shortcut: "",
         keywords: "unlock decrypt docmdp ur3 drm fieldmdp readonly adobe restrictions remove",
     },
     CommandItem {
         id: "power.nuke",
         title: "Nuke PDF (Print & Restore Fields)",
         category: "Power",
-        shortcut: "",
         keywords: "nuke rasterize print flatten clean rebuild restore acroform signatures",
     },
     CommandItem {
         id: "power.xfa_convert",
         title: "Convert XFA to Standard PDF",
         category: "Power",
-        shortcut: "",
         keywords: "xfa xml dynamic livecycle form convert standard acroform",
     },
     CommandItem {
         id: "power.flatten_portfolio",
         title: "Flatten PDF Portfolio",
         category: "Power",
-        shortcut: "",
         keywords: "portfolio collection embedded attachments extract combine",
     },
     CommandItem {
         id: "power.merge",
-        title: "Merge PDFs...",
-        category: "Power",
-        shortcut: "",
-        keywords: "combine join append concat pdf files",
+        title: "Combine PDFs...",
+        category: "File",
+        keywords: "merge combine join append concat pdf files",
     },
     CommandItem {
         id: "power.split",
         title: "Split PDF by Page Ranges...",
         category: "Power",
-        shortcut: "",
         keywords: "split extract pages separate range",
     },
     CommandItem {
         id: "power.sign",
         title: "Sign with CAC / Certificate...",
         category: "Sign",
-        shortcut: "S",
         keywords: "cac smartcard piv pkcs11 pkcs12 pfx keychain digital signature cert",
     },
     CommandItem {
         id: "power.watermark",
         title: "Add Watermark...",
         category: "Edit",
-        shortcut: "",
         keywords: "watermark stamp confidential draft overlay background",
     },
     CommandItem {
         id: "power.bates",
         title: "Apply Bates Numbering...",
         category: "Edit",
-        shortcut: "",
         keywords: "bates numbering legal pagination stamp prefix",
     },
     CommandItem {
         id: "power.burn_redactions",
         title: "Burn In Redactions",
         category: "Security",
-        shortcut: "",
         keywords: "redact black out sanitize permanently remove sensitive text",
     },
     CommandItem {
         id: "power.export_images",
         title: "Export Pages as Images...",
         category: "File",
-        shortcut: "",
         keywords: "export png jpeg render rasterize pages",
     },
     CommandItem {
         id: "page.rotate_cw",
         title: "Rotate Current Page Clockwise 90°",
         category: "Page",
-        shortcut: "⌘]",
         keywords: "rotate turn clockwise right 90 orientation",
     },
     CommandItem {
         id: "page.rotate_ccw",
         title: "Rotate Current Page Counter-Clockwise 90°",
         category: "Page",
-        shortcut: "⌘[",
         keywords: "rotate turn counter clockwise left 90 orientation",
     },
     CommandItem {
         id: "page.insert_blank",
         title: "Insert Blank Page",
         category: "Page",
-        shortcut: "",
         keywords: "add new empty blank page insert",
     },
     CommandItem {
         id: "page.delete",
         title: "Delete Current Page",
         category: "Page",
-        shortcut: "",
         keywords: "remove erase page delete",
     },
     CommandItem {
         id: "edit.find",
         title: "Find Text in Document",
         category: "Edit",
-        shortcut: "⌘F",
         keywords: "search find text query match",
     },
     CommandItem {
         id: "edit.undo",
         title: "Undo Last Change",
         category: "Edit",
-        shortcut: "⌘Z",
         keywords: "undo revert history back",
     },
     CommandItem {
         id: "edit.redo",
         title: "Redo Change",
         category: "Edit",
-        shortcut: "⇧⌘Z",
         keywords: "redo forward history",
+    },
+    CommandItem {
+        id: "file.close_tab",
+        title: "Close Tab",
+        category: "File",
+        keywords: "close tab document window",
+    },
+    CommandItem {
+        id: "view.zoom_in",
+        title: "Zoom In",
+        category: "View",
+        keywords: "zoom bigger magnify enlarge",
+    },
+    CommandItem {
+        id: "view.zoom_out",
+        title: "Zoom Out",
+        category: "View",
+        keywords: "zoom smaller shrink",
+    },
+    CommandItem {
+        id: "view.actual_size",
+        title: "Actual Size",
+        category: "View",
+        keywords: "zoom reset 100 percent",
+    },
+    CommandItem {
+        id: "view.fit_width",
+        title: "Fit Width",
+        category: "View",
+        keywords: "zoom fit width page",
+    },
+    CommandItem {
+        id: "view.fit_page",
+        title: "Fit Page",
+        category: "View",
+        keywords: "zoom fit whole page height",
     },
     CommandItem {
         id: "view.toggle_theme",
         title: "Toggle Dark / Light Theme",
         category: "View",
-        shortcut: "",
         keywords: "theme appearance dark light mode color",
     },
     CommandItem {
         id: "view.cycle_mode",
         title: "Switch View Mode (Continuous / Single / 2-Up)",
         category: "View",
-        shortcut: "",
         keywords: "layout continuous single facing two-up spread view mode",
     },
     CommandItem {
         id: "view.cycle_reading",
         title: "Switch Reading Mode (Normal / Sepia / Night)",
         category: "View",
-        shortcut: "",
         keywords: "reading filter sepia night invert dark eye comfort",
     },
     CommandItem {
         id: "view.toggle_sidebar",
-        title: "Toggle Left Sidebar",
+        title: "Toggle Sidebar",
         category: "View",
-        shortcut: "⌘\\",
         keywords: "sidebar thumbnails outline attachments rail panel",
     },
     CommandItem {
         id: "view.toggle_inspector",
-        title: "Toggle Right Inspector",
+        title: "Toggle Inspector",
         category: "View",
-        shortcut: "⌥⌘I",
         keywords: "inspector properties metadata form fields panel",
     },
     CommandItem {
         id: "view.shortcuts",
         title: "Keyboard Shortcuts Cheat Sheet",
         category: "Help",
-        shortcut: "?",
         keywords: "help keys hotkeys bindings cheatsheet shortcuts",
     },
     CommandItem {
         id: "fixture.form",
         title: "Load Sample Fixture: Interactive Form",
         category: "Sample",
-        shortcut: "",
         keywords: "sample fixture demo test form acroform fields",
     },
     CommandItem {
         id: "fixture.locked",
         title: "Load Sample Fixture: Locked PDF",
         category: "Sample",
-        shortcut: "",
         keywords: "sample fixture demo test locked restricted docmdp ur3",
     },
     CommandItem {
         id: "fixture.xfa",
         title: "Load Sample Fixture: Adobe XFA Form",
         category: "Sample",
-        shortcut: "",
         keywords: "sample fixture demo test xfa xml",
     },
     CommandItem {
         id: "fixture.portfolio",
         title: "Load Sample Fixture: PDF Portfolio",
         category: "Sample",
-        shortcut: "",
         keywords: "sample fixture demo test portfolio embedded collection",
     },
 ];
+
+/// Shortcut shown for a command: bare-key bindings handled outside the key table, else the table.
+pub fn command_shortcut(id: &str) -> &'static str {
+    match id {
+        "page.rotate_cw" => "]",
+        "page.rotate_ccw" => "[",
+        "view.shortcuts" => "?",
+        _ => crate::actions_global::shortcut(id),
+    }
+}
 
 /// Compute a fuzzy match score for a single lowercase token against a lowercase haystack.
 /// Returns `Some(score)` if matched (higher is better), or `None` if not matched.
@@ -375,6 +389,12 @@ pub fn action_for_command(id: &str, state: &WorkspaceState) -> UiAction {
         "edit.find" => UiAction::ToggleSearchBar,
         "edit.undo" => UiAction::Undo,
         "edit.redo" => UiAction::Redo,
+        "file.close_tab" => UiAction::CloseTab(state.active_tab),
+        "view.zoom_in" => UiAction::ZoomIn,
+        "view.zoom_out" => UiAction::ZoomOut,
+        "view.actual_size" => UiAction::ZoomReset,
+        "view.fit_width" => UiAction::ZoomFitWidth,
+        "view.fit_page" => UiAction::ZoomFitPage,
         "view.toggle_theme" => UiAction::ToggleTheme,
         "view.cycle_mode" => {
             let next = match current_view {
@@ -408,7 +428,11 @@ pub fn action_for_command(id: &str, state: &WorkspaceState) -> UiAction {
 }
 
 /// Render the centered fuzzy Command Palette modal (`Cmd+K`).
-pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElement {
+pub fn render_command_palette(
+    state: &WorkspaceState,
+    dispatch: ActionDispatcher,
+    scroll: &gpui::ScrollHandle,
+) -> AnyElement {
     if state.active_modal != ModalKind::CommandPalette {
         return div().into_any_element();
     }
@@ -424,6 +448,7 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
 
     let mut list = div()
         .id("palette-command-list")
+        .track_scroll(scroll)
         .flex()
         .flex_col()
         .max_h(px(372.))
@@ -447,6 +472,7 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
             let is_selected = idx == selected_idx;
             let action = action_for_command(cmd.id, state);
             let row_dispatch = dispatch.clone();
+            let hover_dispatch = dispatch.clone();
 
             let mut row = div()
                 .id(("palette-row", idx))
@@ -460,8 +486,6 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                 } else {
                     theme.bg_surface_elevated
                 })
-                .border_b_1()
-                .border_color(theme.border_subtle)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -475,6 +499,11 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                     } else {
                         theme.bg_hover
                     })
+                })
+                .on_mouse_move(move |_ev, window, cx| {
+                    if !is_selected {
+                        hover_dispatch(UiAction::PaletteSelect(idx), window, cx);
+                    }
                 })
                 .on_click(move |_ev, window, cx| {
                     cx.stop_propagation();
@@ -526,19 +555,14 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                     ),
             );
 
-            if !cmd.shortcut.is_empty() {
+            let shortcut = command_shortcut(cmd.id);
+            if !shortcut.is_empty() {
                 row = row.child(
                     div()
-                        .px(px(5.))
-                        .py(px(1.))
-                        .rounded(px(4.))
-                        .bg(theme.bg_app)
-                        .border_1()
-                        .border_color(theme.border)
+                        .flex_shrink_0()
                         .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_muted)
-                        .child(cmd.shortcut),
+                        .child(shortcut),
                 );
             }
 
@@ -605,19 +629,6 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                                 )
                                 .child(
                                     div()
-                                        .px(px(5.))
-                                        .py(px(1.))
-                                        .rounded(px(4.))
-                                        .bg(theme.bg_app)
-                                        .border_1()
-                                        .border_color(theme.border)
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme.text_muted)
-                                        .child("⌘K"),
-                                )
-                                .child(
-                                    div()
                                         .text_sm()
                                         .text_color(if query.is_empty() {
                                             theme.text_muted
@@ -625,7 +636,7 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                                             theme.text_primary
                                         })
                                         .child(if query.is_empty() {
-                                            "Type a command (e.g. nuke, unlock, xfa, cac)..."
+                                            "Type a command…"
                                                 .to_string()
                                         } else {
                                             format!("{query}|")
@@ -683,72 +694,47 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                         .justify_between()
                         .text_xs()
                         .text_color(theme.text_muted)
-                        .child("↑↓ Navigate   ↵ Execute   Esc Close")
-                        .child(format!("{APP_NAME} Command Palette")),
+                        .child("↑↓ Navigate   ↵ Run   Esc Close"),
                 ),
         )
         .into_any_element()
 }
 
-fn shortcut_section(
-    title: &'static str,
-    rows: &[(&'static str, &'static str)],
-    state: &WorkspaceState,
-) -> AnyElement {
+fn shortcut_section(title: &'static str, rows: &[(String, String)], state: &WorkspaceState) -> AnyElement {
     let theme = state.theme;
-    let mut section = div()
-        .flex()
-        .flex_col()
-        .rounded_lg()
-        .bg(theme.bg_surface)
-        .border_1()
-        .border_color(theme.border_subtle)
-        .overflow_hidden()
-        .child(
-            div()
-                .px(px(10.))
-                .py(px(7.))
-                .border_b_1()
-                .border_color(theme.border_subtle)
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_secondary)
-                .child(title),
-        );
-
-    for (idx, &(desc, keycap)) in rows.iter().enumerate() {
-        let mut row = div()
-            .px(px(10.))
-            .py(px(6.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(8.));
-
-        if idx + 1 < rows.len() {
-            row = row.border_b_1().border_color(theme.border_subtle);
-        }
-
+    let mut section = div().flex().flex_col().gap(px(2.)).child(
+        div()
+            .pb(px(4.))
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.text_primary)
+            .child(title),
+    );
+    for (desc, keys) in rows {
         section = section.child(
-            row.child(div().text_xs().text_color(theme.text_secondary).child(desc))
-                .child(
-                    div()
-                        .px(px(5.))
-                        .py(px(1.))
-                        .rounded(px(4.))
-                        .bg(theme.bg_app)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_primary)
-                        .child(keycap),
-                ),
+            div()
+                .py(px(2.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .text_xs()
+                .child(div().text_color(theme.text_secondary).child(desc.clone()))
+                .child(div().flex_shrink_0().text_color(theme.text_muted).child(keys.clone())),
         );
     }
-
     section.into_any_element()
+}
+
+fn rows(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(d, id)| {
+            let keys = if id.contains('.') { crate::actions_global::shortcuts_all(id) } else { (*id).to_string() };
+            (d.to_string(), keys)
+        })
+        .collect()
 }
 
 /// Render the 2-column Keyboard Shortcuts Cheat Sheet modal (`?`).
@@ -761,40 +747,60 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
     let close_backdrop = dispatch.clone();
     let close_btn = dispatch.clone();
 
-    let nav_rows: &[(&str, &str)] = &[
-        ("Previous / Next Page", "← / →  or  PgUp / PgDn"),
-        ("Zoom In / Zoom Out", "⌘+ / ⌘-"),
-        ("Reset Zoom (100%)", "⌘0"),
-        ("Find in Document", "⌘F"),
-        ("Toggle Left Sidebar", "⌘\\"),
-        ("Toggle Right Inspector", "⌥⌘I"),
-    ];
-
-    let tool_rows: &[(&str, &str)] = &[
-        ("Select Tool", "V"),
-        ("Hand / Pan Tool", "P"),
-        ("Highlight / Underline / Strike", "H / U / K"),
-        ("Free Text / Sticky Note", "T / N"),
-        ("Redact Tool", "R"),
-        ("Place Signature / Edit Forms", "S / F"),
-    ];
-
-    let power_rows: &[(&str, &str)] = &[
-        ("Command Palette", "⌘K  or  ⇧⌘P"),
-        ("Strip All Security Locks", "⌘K → unlock"),
-        ("Nuke PDF (Print & Restore)", "⌘K → nuke"),
-        ("Convert XFA / Flatten Portfolio", "1-click Banner"),
-        ("Sign with CAC / Keychain / P12", "S  or  Sign"),
-        ("Keyboard Shortcuts Help", "?"),
-    ];
-
-    let edit_rows: &[(&str, &str)] = &[
-        ("Open PDF", "⌘O"),
-        ("Save / Save As", "⌘S / ⇧⌘S"),
-        ("Undo / Redo", "⌘Z / ⇧⌘Z"),
-        ("Rotate Page CW / CCW", "⌘] / ⌘["),
-        ("Close Modal / Search", "Esc"),
-    ];
+    // Entries whose second element contains '.' are looked up in the shortcut table; anything
+    // else is a literal key label (bare-key bindings handled directly by the key handler).
+    let file_rows = rows(&[
+        ("Open", "file.open"),
+        ("Combine PDFs", "power.merge"),
+        ("Save", "file.save"),
+        ("Save As", "file.save_as"),
+        ("Close Tab", "file.close_tab"),
+        ("Next Tab", "tab.next"),
+        ("Previous Tab", "tab.prev"),
+        ("Go to Tab 1–8 / Last Tab", "⌘1–8 / ⌘9"),
+        ("Quit", "app.quit"),
+    ]);
+    let edit_rows = rows(&[
+        ("Undo", "edit.undo"),
+        ("Redo", "edit.redo"),
+        ("Find in Document", "edit.find"),
+        ("Next Match", "edit.find_next"),
+        ("Previous Match", "edit.find_prev"),
+        ("Rotate Page Clockwise", "]"),
+        ("Rotate Page Counter-Clockwise", "["),
+        ("Delete Selected Annotation", "⌫"),
+        ("Close Dialog / Cancel Tool", "Esc"),
+    ]);
+    let view_rows = rows(&[
+        ("Command Palette", "view.palette"),
+        ("This Cheat Sheet", "?"),
+        ("Toggle Sidebar", "view.toggle_sidebar"),
+        ("Toggle Inspector", "view.toggle_inspector"),
+        ("Zoom In", "view.zoom_in"),
+        ("Zoom Out", "view.zoom_out"),
+        ("Actual Size", "view.actual_size"),
+        ("Fit Width", "view.fit_width"),
+        ("Next / Previous Page", "→ / ←  or  PgDn / PgUp"),
+        ("First / Last Page", "Home / End"),
+        ("Minimize / Hide", "⌘M / ⌘H"),
+    ]);
+    let tool_rows: Vec<(String, String)> = [
+        ToolMode::Select,
+        ToolMode::Hand,
+        ToolMode::Highlight,
+        ToolMode::Underline,
+        ToolMode::StrikeOut,
+        ToolMode::TextBox,
+        ToolMode::StickyNote,
+        ToolMode::Ink,
+        ToolMode::Rectangle,
+        ToolMode::Redact,
+        ToolMode::SignPlace,
+        ToolMode::FormEdit,
+    ]
+    .iter()
+    .map(|t| (t.label().to_string(), t.shortcut().to_string()))
+    .collect();
 
     div()
         .id("shortcuts-backdrop")
@@ -811,7 +817,7 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
         .child(
             div()
                 .id("shortcuts-dialog")
-                .w(px(650.))
+                .w(px(680.))
                 .rounded_lg()
                 .bg(theme.bg_surface_elevated)
                 .border_1()
@@ -863,7 +869,7 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
                                             div()
                                                 .text_xs()
                                                 .text_color(theme.text_muted)
-                                                .child("Single-key tools & power shortcuts"),
+                                                .child("Menu commands show their shortcuts too"),
                                         ),
                                 ),
                         )
@@ -902,8 +908,8 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
                                 .flex()
                                 .flex_col()
                                 .gap(px(10.))
-                                .child(shortcut_section("Navigation", nav_rows, state))
-                                .child(shortcut_section("Power Actions", power_rows, state)),
+                                .child(shortcut_section("Files & Tabs", &file_rows, state))
+                                .child(shortcut_section("Edit", &edit_rows, state)),
                         )
                         .child(
                             div()
@@ -911,8 +917,8 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
                                 .flex()
                                 .flex_col()
                                 .gap(px(10.))
-                                .child(shortcut_section("Tools (Single-Key)", tool_rows, state))
-                                .child(shortcut_section("Editing & Files", edit_rows, state)),
+                                .child(shortcut_section("View & Navigation", &view_rows, state))
+                                .child(shortcut_section("Tools (single key)", &tool_rows, state)),
                         ),
                 ),
         )

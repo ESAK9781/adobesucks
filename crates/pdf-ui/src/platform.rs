@@ -18,6 +18,12 @@ pub fn configure_background_app() {
     macos::configure_background_app();
 }
 
+/// Show the standard macOS About panel (no-op elsewhere).
+pub fn show_about_panel() {
+    #[cfg(target_os = "macos")]
+    macos::show_about_panel();
+}
+
 /// Send every app window behind all other applications' windows without activating (macOS).
 pub fn order_windows_background() {
     #[cfg(target_os = "macos")]
@@ -108,6 +114,11 @@ mod macos {
             log::warn!("Accessory activation policy rejected; falling back to Prohibited");
             app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
         }
+    }
+
+    pub fn show_about_panel() {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        NSApplication::sharedApplication(mtm).orderFrontStandardAboutPanel(None);
     }
 
     pub fn order_windows_background() {
