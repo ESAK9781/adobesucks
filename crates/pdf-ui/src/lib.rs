@@ -1,5 +1,6 @@
 mod actions_panels;
 pub mod actions_global;
+mod actions_canvas;
 pub mod brand;
 pub mod canvas;
 pub mod inspector;
@@ -47,10 +48,6 @@ pub struct LaunchOptions {
 
 const DEFAULT_WINDOW_WIDTH: f32 = 1440.0;
 const DEFAULT_WINDOW_HEIGHT: f32 = 900.0;
-/// Approximate widths of the side panels, used for fit-to-width/page zoom.
-const SIDEBAR_WIDTH_ESTIMATE: f32 = 260.0;
-const INSPECTOR_WIDTH_ESTIMATE: f32 = 320.0;
-const CHROME_HEIGHT_ESTIMATE: f32 = 96.0;
 const TOAST_LIFETIME: Duration = Duration::from_millis(4500);
 const ZOOM_STEPS: &[f32] = &[
     0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0,
@@ -173,6 +170,8 @@ pub struct UnbindPdfApp {
     search_gen: u64,
     /// The user already agreed to discard unsaved changes on quit.
     discard_confirmed: bool,
+    /// Canvas runtime state (background renders, drags); see `actions_canvas`.
+    canvas_rt: actions_canvas::CanvasRuntime,
 }
 
 impl Focusable for UnbindPdfApp {
@@ -202,6 +201,7 @@ impl UnbindPdfApp {
             palette_scroll: ScrollHandle::new(),
             search_gen: 0,
             discard_confirmed: false,
+            canvas_rt: Default::default(),
         };
         this.install_close_guard(window, cx);
 
@@ -216,7 +216,7 @@ impl UnbindPdfApp {
         if this.state.tabs.len() > 1 {
             this.state.active_tab = 0;
         }
-        this.prerender_active(8);
+        this.prerender_active(cx);
         this.debug_modal_from_env(cx);
 
         // Watch for subsequent Finder "Open With -> fuckadobe" events while running.
@@ -236,7 +236,7 @@ impl UnbindPdfApp {
                         for path in incoming {
                             app.open_path(&path, cx);
                         }
-                        app.prerender_active(8);
+                        app.prerender_active(cx);
                         cx.activate(true);
                         cx.notify();
                     });
@@ -281,7 +281,7 @@ impl UnbindPdfApp {
             for _ in 0..60 {
                 let pending = this
                     .update(cx, |this, cx| {
-                        this.prerender_active(usize::MAX);
+                        this.prerender_active(cx);
                         cx.notify();
                         this.render_pending
                     })
@@ -311,23 +311,6 @@ impl UnbindPdfApp {
             });
         })
         .detach();
-    }
-
-    /// Rasterize pending pages for the active tab (bounded number of passes).
-    fn prerender_active(&mut self, max_passes: usize) {
-        let scale = self.scale_factor;
-        let mut pending = false;
-        if let Some(tab) = self.state.current_tab_mut() {
-            let mut passes = 0;
-            loop {
-                pending = canvas::ensure_pages_rendered(tab, scale);
-                passes += 1;
-                if !pending || passes >= max_passes {
-                    break;
-                }
-            }
-        }
-        self.render_pending = pending;
     }
 
     // -----------------------------------------------------------------------
@@ -367,7 +350,6 @@ impl UnbindPdfApp {
         if let Some(t) = title {
             tab.title = t;
         }
-        canvas::ensure_pages_rendered(&mut tab, self.scale_factor);
         self.state.tabs.push(tab);
         self.state.active_tab = self.state.tabs.len() - 1;
         self.state.active_modal = ModalKind::None;
@@ -450,25 +432,6 @@ impl UnbindPdfApp {
         }
     }
 
-    fn set_zoom(&mut self, zoom: f32) {
-        if let Some(tab) = self.state.current_tab_mut() {
-            tab.zoom = zoom.clamp(canvas::MIN_ZOOM, canvas::MAX_ZOOM);
-        }
-        let page = self.state.current_tab().map(|t| t.current_page).unwrap_or(0);
-        self.go_to_page(page);
-    }
-
-    fn available_canvas_size(&self) -> (f32, f32) {
-        let mut w = self.viewport.0;
-        if self.state.left_sidebar_open {
-            w -= SIDEBAR_WIDTH_ESTIMATE;
-        }
-        if self.state.right_inspector_open {
-            w -= INSPECTOR_WIDTH_ESTIMATE;
-        }
-        (w.max(200.0), (self.viewport.1 - CHROME_HEIGHT_ESTIMATE).max(200.0))
-    }
-
     // -----------------------------------------------------------------------
     // Action handling
     // -----------------------------------------------------------------------
@@ -479,6 +442,22 @@ impl UnbindPdfApp {
         log::debug!("action: {action:?}");
         if !matches!(action, UiAction::SetRibbonMenu(_)) {
             self.state.ribbon_menu_open = false;
+        }
+        // Pending inline edits are committed before anything that could change the document
+        // or what is selected.
+        if matches!(
+            action,
+            UiAction::SetTool(_)
+                | UiAction::SaveDocument
+                | UiAction::SaveDocumentAs
+                | UiAction::Undo
+                | UiAction::Redo
+                | UiAction::SelectTab(_)
+                | UiAction::CloseTab(_)
+                | UiAction::OpenModal(_)
+                | UiAction::CommitEdits
+        ) {
+            self.commit_pending_edits(cx);
         }
         match action {
             // ---- Files & tabs ------------------------------------------------
@@ -502,6 +481,7 @@ impl UnbindPdfApp {
                 match tab.doc.save(None) {
                     Ok(p) => {
                         tab.path = Some(p.clone());
+                        tab.saved_bytes = tab.doc.raw_bytes.clone();
                         self.toast(ToastKind::Success, "Saved", Some(p.display().to_string()), cx);
                     }
                     Err(e) => self.error("Save failed", e, cx),
@@ -521,6 +501,7 @@ impl UnbindPdfApp {
                 match tab.doc.save(Some(&target)) {
                     Ok(p) => {
                         tab.path = Some(p.clone());
+                        tab.saved_bytes = tab.doc.raw_bytes.clone();
                         tab.title = file_name(&p);
                         self.toast(ToastKind::Success, "Saved", Some(p.display().to_string()), cx);
                     }
@@ -551,7 +532,11 @@ impl UnbindPdfApp {
             }
 
             // ---- Tools & layout ----------------------------------------------
-            UiAction::SetTool(tool) => self.state.tool = tool,
+            UiAction::SetTool(tool) => {
+                self.state.tool = tool;
+                self.state.drag_preview = None;
+                self.canvas_drop_drag();
+            }
             UiAction::SetViewMode(mode) => {
                 if let Some(tab) = self.state.current_tab_mut() {
                     tab.view_mode = mode;
@@ -600,18 +585,8 @@ impl UnbindPdfApp {
                 self.set_zoom(next);
             }
             UiAction::ZoomReset => self.set_zoom(1.0),
-            UiAction::ZoomFitWidth => {
-                let (w, _) = self.available_canvas_size();
-                if let Some(z) = self.state.current_tab().map(|t| canvas::fit_width_zoom(t, w)) {
-                    self.set_zoom(z);
-                }
-            }
-            UiAction::ZoomFitPage => {
-                let (w, h) = self.available_canvas_size();
-                if let Some(z) = self.state.current_tab().map(|t| canvas::fit_page_zoom(t, w, h)) {
-                    self.set_zoom(z);
-                }
-            }
+            UiAction::ZoomFitWidth => self.set_fit(state::FitMode::Width),
+            UiAction::ZoomFitPage => self.set_fit(state::FitMode::Page),
 
             // ---- Page organization -------------------------------------------
             UiAction::RotateCurrentPage(delta) => {
@@ -732,28 +707,11 @@ impl UnbindPdfApp {
             UiAction::RefreshCertificates => self.refresh_certificates(cx, false),
 
             // ---- Forms, annotations, metadata --------------------------------
-            UiAction::UpdateFormField { name, value } => {
-                self.edit_tab("Edit field", cx, |doc| pdf_engine::forms::set_field_value(&mut doc.doc, &name, &value));
-                if let Some(tab) = self.state.current_tab_mut()
-                    && tab.editing_field_name.as_deref() == Some(name.as_str())
-                {
-                    tab.editing_field_name = None;
-                    tab.editing_field_buffer.clear();
-                }
-            }
+            UiAction::UpdateFormField { name, value } => self.update_form_field(name, value, cx),
             UiAction::ToggleCheckbox { name, checked } => {
                 self.edit_tab("Toggle checkbox", cx, |doc| pdf_engine::forms::set_checkbox(&mut doc.doc, &name, checked));
             }
-            UiAction::AddAnnotation(annot) => {
-                let page = annot.page_index;
-                if self
-                    .edit_tab("Add annotation", cx, |doc| pdf_engine::annotations::add_annotation(&mut doc.doc, &annot))
-                    .is_some()
-                    && let Some(tab) = self.state.current_tab_mut()
-                {
-                    tab.current_page = page;
-                }
-            }
+            UiAction::AddAnnotation(annot) => self.add_annotations(vec![annot], cx),
             UiAction::RemoveAnnotation { page_index, id } => {
                 if let Some(false) = self.edit_tab("Remove annotation", cx, |doc| {
                     pdf_engine::annotations::remove_annotation(&mut doc.doc, page_index, &id)
@@ -771,20 +729,7 @@ impl UnbindPdfApp {
                     tab.selected_annotation_id = id;
                 }
             }
-            UiAction::SelectField(name) => {
-                if let Some(tab) = self.state.current_tab_mut() {
-                    tab.selected_field_name = name.clone();
-                    tab.editing_field_name = None;
-                    tab.editing_field_buffer.clear();
-                    if let Some(field) = name.and_then(|n| tab.form_fields.iter().find(|f| f.name == n))
-                        && field.kind == FormFieldKind::Text
-                        && !field.is_readonly
-                    {
-                        tab.editing_field_name = Some(field.name.clone());
-                        tab.editing_field_buffer = field.value.clone().unwrap_or_default();
-                    }
-                }
-            }
+            UiAction::SelectField(name) => self.select_field(name, cx),
             UiAction::UpdateMetadata(meta) => {
                 if self
                     .edit_tab("Edit metadata", cx, |doc| pdf_engine::pages::set_metadata(&mut doc.doc, &meta))
@@ -840,28 +785,8 @@ impl UnbindPdfApp {
             }
 
             // ---- History & chrome ---------------------------------------------
-            UiAction::Undo => {
-                let Some(tab) = self.state.current_tab_mut() else { return };
-                if let Some(entry) = tab.undo_stack.pop() {
-                    tab.redo_stack.push(state::UndoEntry {
-                        label: entry.label.clone(),
-                        pdf_bytes: tab.doc.raw_bytes.clone(),
-                    });
-                    restore_bytes(tab, entry.pdf_bytes.as_ref().clone());
-                    self.toast(ToastKind::Info, format!("Undo: {}", entry.label), None, cx);
-                }
-            }
-            UiAction::Redo => {
-                let Some(tab) = self.state.current_tab_mut() else { return };
-                if let Some(entry) = tab.redo_stack.pop() {
-                    tab.undo_stack.push(state::UndoEntry {
-                        label: entry.label.clone(),
-                        pdf_bytes: tab.doc.raw_bytes.clone(),
-                    });
-                    restore_bytes(tab, entry.pdf_bytes.as_ref().clone());
-                    self.toast(ToastKind::Info, format!("Redo: {}", entry.label), None, cx);
-                }
-            }
+            UiAction::Undo => self.undo_redo(false, cx),
+            UiAction::Redo => self.undo_redo(true, cx),
             UiAction::DismissBanner(kind) => {
                 if let Some(tab) = self.state.current_tab_mut() {
                     match kind.as_str() {
@@ -909,6 +834,16 @@ impl UnbindPdfApp {
             UiAction::PaletteSelect(i) => self.state.modal_form.palette_selected = i,
             UiAction::SetRibbonMenu(open) => self.state.ribbon_menu_open = open,
             UiAction::OpenModal(kind) => self.open_modal(kind, cx),
+            // ---- Canvas area ---------------------------------------------------
+            UiAction::SetRadio { name, export_value } => self.set_radio(name, export_value, cx),
+            UiAction::UpdateAnnotationContents { page_index, id, contents } => {
+                self.update_annotation_contents(page_index, id, contents, cx)
+            }
+            UiAction::BeginAnnotationEdit(id) => self.begin_annotation_edit(id, cx),
+            UiAction::CommitEdits => {}
+            UiAction::CanvasPress { page, win, page_origin } => self.canvas_press(page, win, page_origin, cx),
+            UiAction::FollowLink { page_index, id } => self.follow_link(page_index, &id, cx),
+            UiAction::HoverAnnotation(id) => self.state.hover_annotation_id = id,
             UiAction::CloseModal => {
                 self.state.active_modal = ModalKind::None;
                 self.state.text_focus = None;
@@ -927,7 +862,7 @@ impl UnbindPdfApp {
             | UiAction::ExecuteExportImages) => self.handle_modal_action(a, cx),
         }
         // Keep the visible pages rasterized for whatever changed.
-        self.prerender_active(1);
+        self.prerender_active(cx);
         cx.notify();
     }
 
@@ -972,6 +907,7 @@ impl UnbindPdfApp {
                 }
                 "v" if cmd => {
                     let pasted = clipboard_text
+                        .clone()
                         .and_then(|c| c.text())
                         .map(|t| t.replace(['\n', '\r'], " "));
                     if let (Some(t), Some(b)) = (pasted, self.state.text_buffer_mut(target)) {
@@ -1002,6 +938,13 @@ impl UnbindPdfApp {
         // ⌘-/ctrl- chords are real gpui key bindings + menu actions (see actions_global.rs);
         // anything unbound is swallowed so it never triggers single-key tools.
         if m.platform || m.control {
+            if key == "v" && self.is_canvas_editing() {
+                if let Some(t) = clipboard_text.and_then(|c| c.text()) {
+                    self.paste_into_edit(&t);
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }
             return;
         }
 
@@ -1009,11 +952,8 @@ impl UnbindPdfApp {
         if key == "escape" {
             if self.state.active_modal != ModalKind::None {
                 dispatch!(self, UiAction::CloseModal);
-            } else if self.state.current_tab().is_some_and(|t| t.editing_field_name.is_some()) {
-                if let Some(tab) = self.state.current_tab_mut() {
-                    tab.editing_field_name = None;
-                    tab.editing_field_buffer.clear();
-                }
+            } else if self.is_canvas_editing() {
+                self.cancel_inline_edit();
                 cx.notify();
             } else if self.state.modal_form.search_bar_open {
                 dispatch!(self, UiAction::ToggleSearchBar);
@@ -1096,35 +1036,9 @@ impl UnbindPdfApp {
             return;
         }
 
-        // Inline form-field editing.
-        if let Some(tab) = self.state.current_tab_mut()
-            && let Some(name) = tab.editing_field_name.clone()
-        {
-            match key {
-                "backspace" => {
-                    tab.editing_field_buffer.pop();
-                }
-                "enter" if !m.shift => {
-                    let value = tab.editing_field_buffer.clone();
-                    dispatch!(self, UiAction::UpdateFormField { name, value });
-                }
-                "enter" => tab.editing_field_buffer.push('\n'),
-                "tab" => {
-                    let value = tab.editing_field_buffer.clone();
-                    let next = next_text_field(tab, &name, m.shift);
-                    dispatch!(self, UiAction::UpdateFormField { name, value });
-                    if let Some(next) = next {
-                        dispatch!(self, UiAction::SelectField(Some(next)));
-                    }
-                }
-                _ => {
-                    if let Some(c) = typed {
-                        tab.editing_field_buffer.push_str(&c);
-                    }
-                }
-            }
+        // Inline editing of form fields and notes / text boxes.
+        if self.is_canvas_editing() && self.handle_edit_key(key, m.shift, typed.clone(), window, cx) {
             cx.stop_propagation();
-            cx.notify();
             return;
         }
 
@@ -1166,6 +1080,12 @@ impl UnbindPdfApp {
             }
         }
 
+        // Arrow / Page / Space scrolling.
+        if matches!(key, "up" | "down" | "pageup" | "pagedown" | "space") && self.keyboard_scroll(key, m.shift, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+
         // Single-key tools & navigation.
         let action = match key {
             "v" => Some(UiAction::SetTool(ToolMode::Select)),
@@ -1181,8 +1101,8 @@ impl UnbindPdfApp {
             "s" => Some(UiAction::SetTool(ToolMode::SignPlace)),
             "f" => Some(UiAction::SetTool(ToolMode::FormEdit)),
             "?" | "/" if key == "?" || m.shift => Some(UiAction::OpenModal(ModalKind::ShortcutsHelp)),
-            "right" | "pagedown" | "down" if key != "down" || m.alt => Some(UiAction::NextPage),
-            "left" | "pageup" | "up" if key != "up" || m.alt => Some(UiAction::PrevPage),
+            "right" => Some(UiAction::NextPage),
+            "left" => Some(UiAction::PrevPage),
             "home" => Some(UiAction::GoToPage(0)),
             "end" => Some(UiAction::GoToPage(usize::MAX)),
             "[" => Some(UiAction::RotateCurrentPage(-90)),
@@ -1215,10 +1135,8 @@ impl Render for UnbindPdfApp {
         self.viewport = (f32::from(vp.width), f32::from(vp.height));
 
         // Rasterize visible pages; keep going on subsequent frames if work remains.
-        self.prerender_active(1);
-        if self.render_pending {
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
-        }
+        self.refit_on_resize();
+        self.prerender_active(cx);
 
         let dispatch = Self::dispatcher(cx);
         let theme = self.state.theme;
@@ -1236,10 +1154,23 @@ impl Render for UnbindPdfApp {
                 .min_w_0()
                 .h_full()
                 .overflow_hidden()
-                .on_scroll(cx.listener(|this, _, _, cx| {
-                    this.sync_page_from_scroll();
+                .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
+                    this.canvas_scroll_event(ev);
                     cx.notify();
                 }))
+                .on_pinch(cx.listener(|this, ev: &gpui::PinchEvent, _, cx| {
+                    this.canvas_pinch(ev);
+                    cx.notify();
+                }))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.canvas_mouse_down(ev, cx)),
+                )
+                .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| this.canvas_mouse_move(ev, cx)))
+                .on_mouse_up(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| this.canvas_mouse_up(cx)),
+                )
                 .child(canvas::render_canvas_with_scroll(
                     &self.state,
                     dispatch.clone(),

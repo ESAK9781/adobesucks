@@ -305,7 +305,7 @@ impl UnbindPdfApp {
                     }
                     Err(e) => this.error("Merge failed", e, cx),
                 }
-                this.prerender_active(1);
+                this.prerender_active(cx);
                 cx.notify();
             });
         })
@@ -374,7 +374,7 @@ impl UnbindPdfApp {
                     }
                     Err(e) => this.error("Nuke failed", e, cx),
                 }
-                this.prerender_active(1);
+                this.prerender_active(cx);
                 cx.notify();
             });
         })

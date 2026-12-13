@@ -75,9 +75,65 @@ pub struct RenderedPage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageInfo {
     pub index: usize,
+    /// Unrotated crop-box width.
     pub width_pt: f32,
+    /// Unrotated crop-box height.
     pub height_pt: f32,
     pub rotation: i32,
+    /// Lower-left corner of the crop box in PDF user space.
+    #[serde(default)]
+    pub origin_x: f32,
+    #[serde(default)]
+    pub origin_y: f32,
+}
+
+impl PageInfo {
+    /// Displayed page size in points (crop box with `/Rotate` applied).
+    pub fn display_size(&self) -> (f32, f32) {
+        if self.rotation.rem_euclid(180) == 90 {
+            (self.height_pt, self.width_pt)
+        } else {
+            (self.width_pt, self.height_pt)
+        }
+    }
+
+    /// PDF user-space point -> displayed-page point (points, origin top-left, y down).
+    pub fn pdf_to_display(&self, x: f32, y: f32) -> (f32, f32) {
+        let (w, h) = (self.width_pt, self.height_pt);
+        let (u, v) = (x - self.origin_x, h - (y - self.origin_y));
+        match self.rotation.rem_euclid(360) {
+            90 => (h - v, u),
+            180 => (w - u, h - v),
+            270 => (v, w - u),
+            _ => (u, v),
+        }
+    }
+
+    /// Inverse of [`PageInfo::pdf_to_display`].
+    pub fn display_to_pdf(&self, dx: f32, dy: f32) -> (f32, f32) {
+        let (w, h) = (self.width_pt, self.height_pt);
+        let (u, v) = match self.rotation.rem_euclid(360) {
+            90 => (dy, h - dx),
+            180 => (w - dx, h - dy),
+            270 => (w - dy, dx),
+            _ => (dx, dy),
+        };
+        (u + self.origin_x, (h - v) + self.origin_y)
+    }
+
+    /// PDF rect -> displayed rect `(left, top, width, height)` in points.
+    pub fn pdf_rect_to_display(&self, r: PdfRect) -> (f32, f32, f32, f32) {
+        let (ax, ay) = self.pdf_to_display(r.x1, r.y1);
+        let (bx, by) = self.pdf_to_display(r.x2, r.y2);
+        (ax.min(bx), ay.min(by), (ax - bx).abs(), (ay - by).abs())
+    }
+
+    /// Displayed rect `(left, top, width, height)` in points -> PDF rect.
+    pub fn display_rect_to_pdf(&self, left: f32, top: f32, w: f32, h: f32) -> PdfRect {
+        let (ax, ay) = self.display_to_pdf(left, top);
+        let (bx, by) = self.display_to_pdf(left + w, top + h);
+        PdfRect::new(ax.min(bx), ay.min(by), ax.max(bx), ay.max(by))
+    }
 }
 
 /// Document-level metadata & health diagnostics.
@@ -382,5 +438,67 @@ impl Default for BatesOptions {
             font_size: 10.0,
             position: "bottom-right".to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod page_geometry_tests {
+    use super::*;
+
+    fn info(rotation: i32) -> PageInfo {
+        PageInfo { index: 0, width_pt: 200.0, height_pt: 100.0, rotation, origin_x: 10.0, origin_y: 20.0 }
+    }
+
+    fn close(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
+    }
+
+    #[test]
+    fn unrotated_flips_y_and_honours_crop_origin() {
+        let p = info(0);
+        // Crop-box bottom-left is the display bottom-left.
+        assert!(close(p.pdf_to_display(10.0, 20.0), (0.0, 100.0)));
+        assert!(close(p.pdf_to_display(210.0, 120.0), (200.0, 0.0)));
+    }
+
+    #[test]
+    fn rotation_corners() {
+        // 90 clockwise: displayed 100 x 200; PDF bottom-left goes to top-left.
+        let p = info(90);
+        assert_eq!(p.display_size(), (100.0, 200.0));
+        assert!(close(p.pdf_to_display(10.0, 20.0), (0.0, 0.0)));
+        assert!(close(p.pdf_to_display(210.0, 120.0), (100.0, 200.0)));
+        // 180: bottom-left -> top-right.
+        let p = info(180);
+        assert!(close(p.pdf_to_display(10.0, 20.0), (200.0, 0.0)));
+        // 270: bottom-left -> bottom-right.
+        let p = info(270);
+        assert_eq!(p.display_size(), (100.0, 200.0));
+        assert!(close(p.pdf_to_display(10.0, 20.0), (100.0, 200.0)));
+    }
+
+    #[test]
+    fn roundtrip_all_rotations() {
+        for rot in [0, 90, 180, 270] {
+            let p = info(rot);
+            for &(x, y) in &[(10.0, 20.0), (55.5, 77.0), (210.0, 120.0)] {
+                let (dx, dy) = p.pdf_to_display(x, y);
+                let (rx, ry) = p.display_to_pdf(dx, dy);
+                assert!(close((rx, ry), (x, y)), "rot {rot}: {x},{y} -> {rx},{ry}");
+                let (dw, dh) = p.display_size();
+                assert!(dx >= -1e-3 && dx <= dw + 1e-3 && dy >= -1e-3 && dy <= dh + 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn rect_roundtrip_rotated() {
+        let p = info(90);
+        let r = PdfRect::new(30.0, 40.0, 80.0, 60.0);
+        let (l, t, w, h) = p.pdf_rect_to_display(r);
+        assert!((w - 20.0).abs() < 1e-3 && (h - 50.0).abs() < 1e-3);
+        let back = p.display_rect_to_pdf(l, t, w, h);
+        assert!((back.x1 - r.x1).abs() < 1e-3 && (back.y2 - r.y2).abs() < 1e-3);
+        assert!((back.x2 - r.x2).abs() < 1e-3 && (back.y1 - r.y1).abs() < 1e-3);
     }
 }

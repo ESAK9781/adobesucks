@@ -81,6 +81,26 @@ pub enum ReadingMode {
     NightInvert,
 }
 
+/// Automatic zoom policy re-applied when the canvas is resized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FitMode {
+    #[default]
+    None,
+    Width,
+    Page,
+}
+
+/// Live preview of a drag-to-draw gesture, in page-local display pixels.
+#[derive(Debug, Clone)]
+pub struct DragPreview {
+    pub page: usize,
+    pub tool: ToolMode,
+    /// `(left, top, width, height)` of the dragged box.
+    pub rect: (f32, f32, f32, f32),
+    /// Freehand points (ink tool).
+    pub ink: Vec<(f32, f32)>,
+}
+
 /// Left sidebar active tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
@@ -198,6 +218,18 @@ pub struct DocumentTab {
     /// One-shot remap of caches on the next `refresh_derived`: entry `i` is the OLD page
     /// index whose cached render now lives at page `i` (`None` = invalidate).
     pub keep_cache_map: Option<Vec<Option<usize>>>,
+    // ---- Canvas area -------------------------------------------------------
+    /// Bumped on every document edit; cached bitmaps from older versions are only fallbacks.
+    pub doc_version: u64,
+    /// Document version each cached page bitmap was rendered from.
+    pub page_ver: HashMap<(usize, u32), u64>,
+    /// Document version each cached thumbnail was rendered from.
+    pub thumb_ver: HashMap<usize, u64>,
+    /// Bytes as last saved/opened, to tell whether undo/redo returned to a clean state.
+    pub saved_bytes: Arc<Vec<u8>>,
+    /// Annotation (note / text box) currently being edited inline, with its live text.
+    pub editing_annotation_id: Option<String>,
+    pub editing_annotation_buffer: String,
 }
 
 impl DocumentTab {
@@ -246,14 +278,46 @@ impl DocumentTab {
             page_anchor: None,
             collapsed_outline: HashSet::new(),
             keep_cache_map: None,
+            doc_version: 0,
+            page_ver: HashMap::new(),
+            thumb_ver: HashMap::new(),
+            saved_bytes: Arc::new(Vec::new()),
+            editing_annotation_id: None,
+            editing_annotation_buffer: String::new(),
         };
+        tab.saved_bytes = tab.doc.raw_bytes.clone();
         tab.refresh_derived();
         tab
     }
 
     /// Re-extract all structural diagnostics, form fields, annotations, and signatures after an edit.
     pub fn refresh_derived(&mut self) {
+        let old_infos = std::mem::take(&mut self.page_infos);
         self.page_infos = self.doc.page_infos();
+        self.doc_version += 1;
+        // Keep old bitmaps as fallbacks until fresh renders land; drop only those that can no
+        // longer correspond to their page (page count or geometry changed).
+        if old_infos.len() != self.page_infos.len() {
+            self.page_cache.clear();
+            self.page_ver.clear();
+            self.thumb_cache.clear();
+            self.thumb_ver.clear();
+        } else {
+            let changed: Vec<usize> = old_infos
+                .iter()
+                .zip(&self.page_infos)
+                .filter(|(a, b)| {
+                    a.display_size() != b.display_size() || a.rotation != b.rotation || a.origin_x != b.origin_x
+                })
+                .map(|(a, _)| a.index)
+                .collect();
+            if !changed.is_empty() {
+                self.page_cache.retain(|(p, _), _| !changed.contains(p));
+                self.page_ver.retain(|(p, _), _| !changed.contains(p));
+                self.thumb_cache.retain(|p, _| !changed.contains(p));
+                self.thumb_ver.retain(|p, _| !changed.contains(p));
+            }
+        }
         self.metadata = self.doc.metadata();
         self.security = self.doc.inspect_security();
         self.xfa = self.doc.inspect_xfa();
@@ -292,6 +356,11 @@ impl DocumentTab {
                 }
             }
         }
+    }
+
+    /// True when the document bytes differ from what was last saved/opened.
+    pub fn differs_from_saved(&self) -> bool {
+        !Arc::ptr_eq(&self.doc.raw_bytes, &self.saved_bytes) && *self.doc.raw_bytes != *self.saved_bytes
     }
 
     /// Push the current document bytes onto the undo stack before mutating.
@@ -511,6 +580,19 @@ pub enum UiAction {
     PaletteSelect(usize),
     /// Open / close the ribbon "More" overflow menu.
     SetRibbonMenu(bool),
+    // ---- Canvas area -------------------------------------------------------
+    /// Select one option of a radio group by export value.
+    SetRadio { name: String, export_value: String },
+    UpdateAnnotationContents { page_index: usize, id: String, contents: String },
+    /// Start inline editing of a note / text box.
+    BeginAnnotationEdit(String),
+    /// Commit any pending inline edit (form field or annotation text).
+    CommitEdits,
+    /// Mouse pressed on a page with a drawing tool: window position and page top-left (window px).
+    CanvasPress { page: usize, win: (f32, f32), page_origin: (f32, f32) },
+    /// Follow a link annotation.
+    FollowLink { page_index: usize, id: String },
+    HoverAnnotation(Option<String>),
 }
 
 /// Every editable single-line text input in the app. Keystrokes are routed to
@@ -576,6 +658,12 @@ pub struct WorkspaceState {
     pub field_focus_seen: Option<String>,
     // ---- chrome / app-level ----
     pub ribbon_menu_open: bool,
+    // ---- Canvas area -------------------------------------------------------
+    pub fit_mode: FitMode,
+    pub drag_preview: Option<DragPreview>,
+    pub hover_annotation_id: Option<String>,
+    /// A pan drag is in progress (grabbing cursor).
+    pub panning: bool,
 }
 
 pub const PANEL_MIN_WIDTH: f32 = 160.0;
@@ -616,6 +704,10 @@ impl Default for WorkspaceState {
             page_menu: None,
             field_focus_seen: None,
             ribbon_menu_open: false,
+            fit_mode: FitMode::None,
+            drag_preview: None,
+            hover_annotation_id: None,
+            panning: false,
         }
     }
 }

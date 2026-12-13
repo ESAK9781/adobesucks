@@ -10,14 +10,19 @@
 //! elements that handle their own clicks stop propagation so the root never
 //! double-handles a click.
 
-use crate::state::{ActionDispatcher, DocumentTab, ModalKind, ToolMode, UiAction, WorkspaceState};
-use crate::theme::Theme;
-use gpui::{
-    AnyElement, App, Bounds, Div, FontWeight, Hsla, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, PathBuilder, Pixels, Rgba, Styled, Window,
-    canvas, div, point, px, rgb, rgba,
+use crate::state::{
+    ActionDispatcher, DocumentTab, DragPreview, ModalKind, ToolMode, UiAction, WorkspaceState,
 };
-use pdf_engine::{AnnotationInfo, AnnotationKind, FormFieldInfo, FormFieldKind, PdfRect};
+use crate::theme::Theme;
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Bounds, Div, Hsla, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, PathBuilder, Pixels, Rgba, SharedString, Styled, Window, canvas,
+    div, point, px, rgb, rgba,
+};
+use pdf_engine::{
+    AnnotationInfo, AnnotationKind, FormFieldInfo, FormFieldKind, PageInfo, PdfRect,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -70,7 +75,9 @@ pub fn display_point_to_pdf(
     (x, y)
 }
 
-/// Convert a single PDF-space point to display pixels relative to the page top-left.
+/// Convert a single PDF-space point to display pixels relative to the page top-left
+/// (page without rotation / crop offset; the live overlay uses [`PageGeom`]).
+#[cfg(test)]
 fn pdf_point_to_display(
     x: f32,
     y: f32,
@@ -82,18 +89,20 @@ fn pdf_point_to_display(
     if page_w_pt <= 0.0 || page_h_pt <= 0.0 {
         return (0.0, 0.0);
     }
-    (
-        x / page_w_pt * display_w_px,
-        (page_h_pt - y) / page_h_pt * display_h_px,
-    )
+    (x / page_w_pt * display_w_px, (page_h_pt - y) / page_h_pt * display_h_px)
 }
 
 /// Shift (and if necessary shrink) a rectangle so it lies entirely within the page.
 pub fn clamp_rect_to_page(rect: PdfRect, page_w_pt: f32, page_h_pt: f32) -> PdfRect {
-    let w = rect.width().min(page_w_pt.max(0.0));
-    let h = rect.height().min(page_h_pt.max(0.0));
-    let x1 = rect.x1.min(rect.x2).clamp(0.0, (page_w_pt - w).max(0.0));
-    let y1 = rect.y1.min(rect.y2).clamp(0.0, (page_h_pt - h).max(0.0));
+    clamp_rect_to(rect, PdfRect::new(0.0, 0.0, page_w_pt, page_h_pt))
+}
+
+/// [`clamp_rect_to_page`] for an arbitrary bounding rectangle (e.g. a crop box with an origin).
+pub fn clamp_rect_to(rect: PdfRect, bounds: PdfRect) -> PdfRect {
+    let w = rect.width().min(bounds.width().max(0.0));
+    let h = rect.height().min(bounds.height().max(0.0));
+    let x1 = rect.x1.min(rect.x2).clamp(bounds.x1, (bounds.x2 - w).max(bounds.x1));
+    let y1 = rect.y1.min(rect.y2).clamp(bounds.y1, (bounds.y2 - h).max(bounds.y1));
     PdfRect::new(x1, y1, x1 + w, y1 + h)
 }
 
@@ -137,14 +146,6 @@ fn hsla(color: [f32; 3], alpha: f32) -> Hsla {
     annot_color_to_rgba(color, alpha).into()
 }
 
-fn hex(v: u32) -> Hsla {
-    rgb(v).into()
-}
-
-fn hexa(v: u32) -> Hsla {
-    rgba(v).into()
-}
-
 // ---------------------------------------------------------------------------
 // Tool helpers
 // ---------------------------------------------------------------------------
@@ -168,15 +169,15 @@ pub fn is_placement_tool(tool: ToolMode) -> bool {
 /// Floating hint text shown while a placement tool is active.
 pub fn placement_hint(tool: ToolMode) -> Option<&'static str> {
     Some(match tool {
-        ToolMode::Highlight => "Click on page to place a Highlight (Esc to cancel)",
-        ToolMode::Underline => "Click on page to place an Underline (Esc to cancel)",
-        ToolMode::StrikeOut => "Click on page to place a Strikeout (Esc to cancel)",
-        ToolMode::TextBox => "Click on page to place a Text box (Esc to cancel)",
-        ToolMode::StickyNote => "Click on page to place a Sticky note (Esc to cancel)",
-        ToolMode::Rectangle => "Click on page to place a Box (Esc to cancel)",
-        ToolMode::Redact => "Click on page to place Redaction box (Esc to cancel)",
-        ToolMode::SignPlace => "Click on page to place your Signature (Esc to cancel)",
-        ToolMode::Ink => "Click on page to place an Ink drawing (Esc to cancel)",
+        ToolMode::Highlight => "Drag over text to highlight",
+        ToolMode::Underline => "Drag over text to underline",
+        ToolMode::StrikeOut => "Drag over text to strike out",
+        ToolMode::TextBox => "Click or drag to add a text box",
+        ToolMode::StickyNote => "Click to add a note",
+        ToolMode::Rectangle => "Drag to draw a box",
+        ToolMode::Redact => "Drag to mark a redaction",
+        ToolMode::SignPlace => "Click to place a signature",
+        ToolMode::Ink => "Drag to draw",
         _ => return None,
     })
 }
@@ -195,7 +196,7 @@ pub fn next_option(options: &[String], current: Option<&str>) -> Option<String> 
 
 /// Build a new, well-sized annotation for `tool` anchored at `(pdf_x, pdf_y)`
 /// (the click point becomes the top-left corner, except for notes which are centered).
-/// Returns `None` for tools that do not create annotations.
+/// Returns `None` for tools that do not create annotations from a bare click (including Ink).
 pub fn new_annotation_for_tool(
     tool: ToolMode,
     page_index: usize,
@@ -205,16 +206,34 @@ pub fn new_annotation_for_tool(
     page_h_pt: f32,
     color: [f32; 3],
 ) -> Option<AnnotationInfo> {
+    new_annotation_in_bounds(
+        tool,
+        page_index,
+        pdf_x,
+        pdf_y,
+        PdfRect::new(0.0, 0.0, page_w_pt, page_h_pt),
+        color,
+    )
+}
+
+/// [`new_annotation_for_tool`] clamped to an arbitrary page bounds rectangle.
+pub fn new_annotation_in_bounds(
+    tool: ToolMode,
+    page_index: usize,
+    pdf_x: f32,
+    pdf_y: f32,
+    bounds: PdfRect,
+    color: [f32; 3],
+) -> Option<AnnotationInfo> {
     let (kind, w, h, opacity, contents, centered): (AnnotationKind, f32, f32, f32, Option<&str>, bool) =
         match tool {
             ToolMode::Highlight => (AnnotationKind::Highlight, 160.0, 14.0, 0.4, None, false),
             ToolMode::Underline => (AnnotationKind::Underline, 160.0, 14.0, 1.0, None, false),
             ToolMode::StrikeOut => (AnnotationKind::StrikeOut, 160.0, 14.0, 1.0, None, false),
-            ToolMode::TextBox => (AnnotationKind::FreeText, 180.0, 40.0, 1.0, Some("Text"), false),
-            ToolMode::StickyNote => (AnnotationKind::TextNote, 22.0, 22.0, 1.0, Some("Note"), true),
+            ToolMode::TextBox => (AnnotationKind::FreeText, 180.0, 40.0, 1.0, Some(""), false),
+            ToolMode::StickyNote => (AnnotationKind::TextNote, 22.0, 22.0, 1.0, Some(""), true),
             ToolMode::Rectangle => (AnnotationKind::Square, 120.0, 80.0, 1.0, None, false),
             ToolMode::Redact => (AnnotationKind::Redact, 140.0, 24.0, 1.0, None, false),
-            ToolMode::Ink => (AnnotationKind::Ink, 80.0, 40.0, 1.0, None, false),
             _ => return None,
         };
     let raw = if centered {
@@ -222,58 +241,132 @@ pub fn new_annotation_for_tool(
     } else {
         PdfRect::new(pdf_x, pdf_y - h, pdf_x + w, pdf_y)
     };
-    let rect = clamp_rect_to_page(raw, page_w_pt, page_h_pt);
-    let ink_paths = if kind == AnnotationKind::Ink {
-        // A gentle default squiggle spanning the box.
-        let steps = 12;
-        vec![
-            (0..=steps)
-                .map(|i| {
-                    let t = i as f32 / steps as f32;
-                    let x = rect.x1 + t * rect.width();
-                    let y = rect.y1
-                        + rect.height() * (0.5 + 0.35 * (t * std::f32::consts::TAU).sin());
-                    (x, y)
-                })
-                .collect(),
-        ]
-    } else {
-        Vec::new()
-    };
-    Some(AnnotationInfo {
+    Some(make_annotation(
+        kind,
+        page_index,
+        clamp_rect_to(raw, bounds),
+        opacity,
+        contents.map(str::to_string),
+        Vec::new(),
+        color,
+    ))
+}
+
+fn make_annotation(
+    kind: AnnotationKind,
+    page_index: usize,
+    rect: PdfRect,
+    opacity: f32,
+    contents: Option<String>,
+    ink_paths: Vec<Vec<(f32, f32)>>,
+    color: [f32; 3],
+) -> AnnotationInfo {
+    AnnotationInfo {
         id: uuid::Uuid::new_v4().to_string(),
         page_index,
         kind,
         rect,
-        contents: contents.map(str::to_string),
+        contents,
         author: std::env::var("USER").ok().filter(|s| !s.is_empty()),
         color,
         opacity,
         ink_paths,
-    })
+    }
+}
+
+/// Build an annotation from a finished drag. `rect` is the dragged box in PDF space;
+/// `ink` holds the freehand points (PDF space) for the Ink tool.
+pub fn new_annotation_from_drag(
+    tool: ToolMode,
+    page_index: usize,
+    rect: PdfRect,
+    ink: &[(f32, f32)],
+    bounds: PdfRect,
+    color: [f32; 3],
+) -> Option<AnnotationInfo> {
+    let rect = clamp_rect_to(rect, bounds);
+    let (kind, opacity, contents) = match tool {
+        ToolMode::Highlight => (AnnotationKind::Highlight, 0.4, None),
+        ToolMode::Underline => (AnnotationKind::Underline, 1.0, None),
+        ToolMode::StrikeOut => (AnnotationKind::StrikeOut, 1.0, None),
+        ToolMode::TextBox => (AnnotationKind::FreeText, 1.0, Some(String::new())),
+        ToolMode::Rectangle => (AnnotationKind::Square, 1.0, None),
+        ToolMode::Redact => (AnnotationKind::Redact, 1.0, None),
+        ToolMode::Ink => {
+            if ink.len() < 2 {
+                return None;
+            }
+            let (mut x1, mut y1, mut x2, mut y2) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for &(x, y) in ink {
+                x1 = x1.min(x);
+                y1 = y1.min(y);
+                x2 = x2.max(x);
+                y2 = y2.max(y);
+            }
+            let r = PdfRect::new(x1 - 2.0, y1 - 2.0, x2 + 2.0, y2 + 2.0);
+            return Some(make_annotation(AnnotationKind::Ink, page_index, r, 1.0, None, vec![ink.to_vec()], color));
+        }
+        _ => return None,
+    };
+    if rect.width() < 1.0 || rect.height() < 1.0 {
+        return None;
+    }
+    Some(make_annotation(kind, page_index, rect, opacity, contents, Vec::new(), color))
 }
 
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
+//
+// The PDF bitmap already contains every annotation and widget appearance stream, so the
+// overlay draws interaction chrome only: hit areas, hover/selection rings, the delete
+// button, note bubbles, inline editors and drag previews.
 
-/// Geometry context for one page.
-#[derive(Clone, Copy)]
-struct PageGeom {
-    page_w: f32,
-    page_h: f32,
-    disp_w: f32,
-    disp_h: f32,
+/// Geometry context for one page: maps PDF space to/from display pixels, honouring the
+/// crop-box origin and `/Rotate`.
+#[derive(Clone)]
+pub struct PageGeom {
+    pub info: PageInfo,
+    pub disp_w: f32,
+    pub disp_h: f32,
 }
 
 impl PageGeom {
-    fn rect(&self, r: PdfRect) -> (f32, f32, f32, f32) {
-        pdf_rect_to_display(r, self.page_w, self.page_h, self.disp_w, self.disp_h)
+    /// Display pixels per displayed point.
+    pub fn scale(&self) -> f32 {
+        let (w, _) = self.info.display_size();
+        if w > 0.0 { self.disp_w / w } else { 1.0 }
     }
 
-    /// Display pixels per PDF point (horizontal).
-    fn scale(&self) -> f32 {
-        if self.page_w > 0.0 { self.disp_w / self.page_w } else { 1.0 }
+    /// PDF rect -> `(left, top, width, height)` in display pixels.
+    pub fn rect(&self, r: PdfRect) -> (f32, f32, f32, f32) {
+        let s = self.scale();
+        let (l, t, w, h) = self.info.pdf_rect_to_display(r);
+        (l * s, t * s, w * s, h * s)
+    }
+
+    /// Display pixel position (relative to the page top-left) -> PDF user space, clamped to the crop box.
+    pub fn to_pdf(&self, x_px: f32, y_px: f32) -> (f32, f32) {
+        let s = self.scale().max(1e-6);
+        let (x, y) = self.info.display_to_pdf(x_px / s, y_px / s);
+        let b = self.crop_bounds();
+        (x.clamp(b.x1, b.x2), y.clamp(b.y1, b.y2))
+    }
+
+    /// Display-pixel rect -> PDF rect.
+    pub fn rect_to_pdf(&self, l: f32, t: f32, w: f32, h: f32) -> PdfRect {
+        let s = self.scale().max(1e-6);
+        self.info.display_rect_to_pdf(l / s, t / s, w / s, h / s)
+    }
+
+    /// The page's crop box in PDF space.
+    pub fn crop_bounds(&self) -> PdfRect {
+        PdfRect::new(
+            self.info.origin_x,
+            self.info.origin_y,
+            self.info.origin_x + self.info.width_pt,
+            self.info.origin_y + self.info.height_pt,
+        )
     }
 }
 
@@ -286,18 +379,9 @@ fn placed(r: (f32, f32, f32, f32)) -> Div {
         .h(px(r.3.max(1.0)))
 }
 
-fn pill(text: impl Into<String>, bg: Hsla, fg: Hsla) -> Div {
-    div()
-        .px(px(5.0))
-        .py(px(1.0))
-        .rounded(px(4.0))
-        .bg(bg)
-        .text_color(fg)
-        .text_size(px(9.0))
-        .line_height(px(12.0))
-        .font_weight(FontWeight::MEDIUM)
-        .whitespace_nowrap()
-        .child(text.into())
+/// Tools under which existing annotations / fields can be clicked.
+fn is_interactive_tool(tool: ToolMode) -> bool {
+    matches!(tool, ToolMode::Select | ToolMode::FormEdit)
 }
 
 /// Render the full interactive overlay for `page_index` of `tab`.
@@ -309,20 +393,19 @@ pub fn render_page_overlays(
     display_height_px: f32,
     dispatch: ActionDispatcher,
 ) -> AnyElement {
-    let (page_w, page_h) = tab
-        .page_infos
-        .get(page_index)
-        .map(|p| (p.width_pt, p.height_pt))
-        .unwrap_or((612.0, 792.0));
-    let geom = PageGeom {
-        page_w,
-        page_h,
-        disp_w: display_width_px,
-        disp_h: display_height_px,
-    };
+    let info = tab.page_infos.get(page_index).cloned().unwrap_or(PageInfo {
+        index: page_index,
+        width_pt: 612.0,
+        height_pt: 792.0,
+        rotation: 0,
+        origin_x: 0.0,
+        origin_y: 0.0,
+    });
+    let geom = PageGeom { info, disp_w: display_width_px, disp_h: display_height_px };
     let theme = state.theme;
     let tool = state.tool;
     let placing = is_placement_tool(tool);
+    let interactive = is_interactive_tool(tool);
 
     let mut children: Vec<AnyElement> = Vec::new();
 
@@ -338,54 +421,61 @@ pub fn render_page_overlays(
         );
     }
 
-    // (a) Search highlights
+    // (a) Search highlights (standard subtle yellow; the active hit is stronger).
     for (i, m) in tab.search_matches.iter().enumerate() {
         if m.page_index != page_index {
             continue;
         }
         let Some(rect) = m.rect else { continue };
         let r = geom.rect(rect);
-        let active = i == tab.active_match_index;
-        let el = if active {
-            placed((r.0 - 2.0, r.1 - 2.0, r.2 + 4.0, r.3 + 4.0))
-                .rounded(px(3.0))
-                .bg(hexa(0xF9731633))
-                .border_2()
-                .border_color(hex(0xF97316))
+        let el = if i == tab.active_match_index {
+            placed((r.0 - 1.0, r.1 - 1.0, r.2 + 2.0, r.3 + 2.0))
+                .rounded(px(2.0))
+                .bg(rgba(0xFFD60A66))
+                .border_1()
+                .border_color(rgba(0xE0B800CC))
         } else {
-            placed(r).rounded(px(2.0)).bg(hexa(0xF59E0B55))
+            placed(r).rounded(px(2.0)).bg(rgba(0xFFD60A38))
         };
         children.push(el.into_any_element());
     }
 
-    // (b) Annotations
+    // (b) Annotation chrome
     for annot in tab.annotations.iter().filter(|a| a.page_index == page_index) {
         let selected = tab.selected_annotation_id.as_deref() == Some(annot.id.as_str());
-        children.push(render_annotation(annot, geom, &theme, selected, placing, &dispatch));
+        let hovered = state.hover_annotation_id.as_deref() == Some(annot.id.as_str());
+        let editing = (tab.editing_annotation_id.as_deref() == Some(annot.id.as_str()))
+            .then_some(tab.editing_annotation_buffer.as_str());
+        children.push(render_annotation(
+            annot, &geom, &theme, AnnotState { selected, hovered, editing, interactive }, &dispatch,
+        ));
     }
 
-    // (c) Form fields
+    // (c) Form field chrome
     for field in tab.form_fields.iter().filter(|f| f.page_index == page_index) {
-        children.push(render_field(state, tab, field, page_index, geom, &theme, &dispatch));
+        children.push(render_field(state, tab, field, page_index, &geom, &theme, &dispatch));
     }
 
-    // (d) Placement hint pill
-    if let Some(hint) = placement_hint(tool) {
+    // (d) Drag preview
+    if let Some(p) = state.drag_preview.as_ref().filter(|p| p.page == page_index) {
+        children.push(render_drag_preview(p, state.active_color, &theme));
+    }
+
+    // (e) Placement hint, once (on the current page only).
+    if page_index == tab.current_page
+        && let Some(hint) = placement_hint(tool)
+    {
         children.push(
             div()
                 .absolute()
                 .top(px(8.0))
                 .left(px(8.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(999.0))
-                .bg(theme.bg_surface_elevated.opacity(0.92))
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(5.0))
+                .bg(theme.bg_surface_elevated.opacity(0.95))
                 .border_1()
                 .border_color(theme.border)
-                .shadow_sm()
                 .text_size(px(11.0))
                 .text_color(theme.text_secondary)
                 .child(hint)
@@ -402,40 +492,54 @@ pub fn render_page_overlays(
         .overflow_hidden()
         .children(children);
 
-    if placing {
+    if tool == ToolMode::Hand {
+        root = root.cursor(gpui::CursorStyle::OpenHand);
+    } else if placing {
         root = root.cursor_crosshair();
-        let color = state.active_color;
         let dispatch = dispatch.clone();
+        let g = geom.clone();
         root = root.on_mouse_down(
             MouseButton::Left,
             move |ev: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                 let Some(bounds) = bounds_cell.get() else { return };
-                let lx = f32::from(ev.position.x - bounds.origin.x);
-                let ly = f32::from(ev.position.y - bounds.origin.y);
-                let (x, y) = display_point_to_pdf(
-                    lx,
-                    ly,
-                    geom.page_w,
-                    geom.page_h,
-                    geom.disp_w,
-                    geom.disp_h,
-                );
                 cx.stop_propagation();
                 if tool == ToolMode::SignPlace {
+                    let lx = f32::from(ev.position.x - bounds.origin.x);
+                    let ly = f32::from(ev.position.y - bounds.origin.y);
+                    let (x, y) = g.to_pdf(lx, ly);
+                    let b = g.crop_bounds();
+                    let rect = clamp_rect_to(default_sig_rect_at(x, y), b);
                     dispatch(
                         UiAction::OpenModal(ModalKind::SignDocument {
                             target_field: None,
                             target_page: page_index,
-                            target_rect: default_sig_rect_on_page(x, y, geom.page_w, geom.page_h),
+                            target_rect: rect,
                         }),
                         window,
                         cx,
                     );
-                } else if let Some(annot) =
-                    new_annotation_for_tool(tool, page_index, x, y, geom.page_w, geom.page_h, color)
-                {
-                    dispatch(UiAction::AddAnnotation(annot), window, cx);
+                } else {
+                    dispatch(
+                        UiAction::CanvasPress {
+                            page: page_index,
+                            win: (f32::from(ev.position.x), f32::from(ev.position.y)),
+                            page_origin: (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
+                        },
+                        window,
+                        cx,
+                    );
                 }
+            },
+        );
+    } else if interactive {
+        // Clicking empty page area commits any pending edit and clears the selection.
+        // Interactive children stop propagation, so this only fires for empty space.
+        let dispatch = dispatch.clone();
+        root = root.on_mouse_down(
+            MouseButton::Left,
+            move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                dispatch(UiAction::SelectField(None), window, cx);
+                dispatch(UiAction::SelectAnnotation(None), window, cx);
             },
         );
     }
@@ -443,303 +547,222 @@ pub fn render_page_overlays(
     root.into_any_element()
 }
 
+fn render_drag_preview(p: &DragPreview, color: [f32; 3], theme: &Theme) -> AnyElement {
+    if p.tool == ToolMode::Ink {
+        let pts = p.ink.clone();
+        let stroke = hsla(color, 0.9);
+        return canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                if pts.len() < 2 {
+                    return;
+                }
+                let mut b = PathBuilder::stroke(px(2.0));
+                b.move_to(point(bounds.origin.x + px(pts[0].0), bounds.origin.y + px(pts[0].1)));
+                for &(x, y) in &pts[1..] {
+                    b.line_to(point(bounds.origin.x + px(x), bounds.origin.y + px(y)));
+                }
+                if let Ok(path) = b.build() {
+                    window.paint_path(path, stroke);
+                }
+            },
+        )
+        .absolute()
+        .size_full()
+        .into_any_element();
+    }
+    let el = placed(p.rect);
+    match p.tool {
+        ToolMode::Highlight => el.bg(hsla(color, 0.4)),
+        ToolMode::Underline => el.border_b_2().border_color(hsla(color, 0.9)),
+        ToolMode::StrikeOut => el.flex().items_center().child(div().w_full().h(px(2.0)).bg(hsla(color, 0.9))),
+        ToolMode::Redact => el.bg(rgba(0x00000066)).border_1().border_color(theme.danger),
+        _ => el.border_1().border_color(theme.accent).bg(theme.accent_soft),
+    }
+    .into_any_element()
+}
+
+#[derive(Clone, Copy)]
+struct AnnotState<'a> {
+    selected: bool,
+    hovered: bool,
+    /// Live text while the annotation is being edited inline.
+    editing: Option<&'a str>,
+    interactive: bool,
+}
+
+/// Blinking-free caret bar.
+fn caret(color: Hsla, height: f32) -> Div {
+    div().flex_none().w(px(1.5)).h(px(height)).bg(color)
+}
+
 fn render_annotation(
     annot: &AnnotationInfo,
-    geom: PageGeom,
+    geom: &PageGeom,
     theme: &Theme,
-    selected: bool,
-    placing: bool,
+    st: AnnotState,
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
     let r = geom.rect(annot.rect);
-    let scale = geom.scale();
-    let color = annot.color;
-    let opacity = if annot.opacity > 0.0 { annot.opacity } else { 1.0 };
-    let solid = hsla(color, 1.0);
-    let line_w = (1.5 * scale).clamp(1.0, 4.0);
+    let is_note = annot.kind == AnnotationKind::TextNote;
+    // Sticky notes keep a minimum comfortable hit size.
+    let (l, t, w, h) = if is_note {
+        let size = r.2.max(r.3).clamp(18.0, 28.0);
+        (r.0, r.1, size, size)
+    } else {
+        (r.0, r.1, r.2.max(4.0), r.3.max(4.0))
+    };
 
-    let mut body = match &annot.kind {
-        AnnotationKind::Highlight => placed(r).bg(hsla(color, opacity.min(0.6))).rounded(px(1.0)),
-        AnnotationKind::Underline => placed(r).child(
+    let mut hit = placed((l, t, w, h))
+        .id(SharedString::from(format!("annot-{}", annot.id)));
+    if st.hovered && !st.selected && st.interactive {
+        hit = hit.border_1().border_color(theme.accent.opacity(0.55)).rounded(px(1.0));
+    }
+    if st.interactive {
+        let id = annot.id.clone();
+        let d = dispatch.clone();
+        let kind = annot.kind.clone();
+        let page_index = annot.page_index;
+        let editable = matches!(kind, AnnotationKind::TextNote | AnnotationKind::FreeText);
+        hit = hit.cursor_pointer().on_mouse_down(
+            MouseButton::Left,
+            move |ev: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                if kind == AnnotationKind::Link {
+                    d(UiAction::FollowLink { page_index, id: id.clone() }, window, cx);
+                } else if editable && ev.click_count >= 2 {
+                    d(UiAction::BeginAnnotationEdit(id.clone()), window, cx);
+                } else {
+                    d(UiAction::SelectField(None), window, cx);
+                    d(UiAction::SelectAnnotation(Some(id.clone())), window, cx);
+                }
+            },
+        );
+        let id = annot.id.clone();
+        let d = dispatch.clone();
+        hit = hit.on_hover(move |hovered: &bool, window: &mut Window, cx: &mut App| {
+            d(UiAction::HoverAnnotation(hovered.then(|| id.clone())), window, cx);
+        });
+    }
+
+    let mut layer = div().absolute().top_0().left_0().size_full().child(hit);
+
+    // Note bubble: only on hover / selection (never as an invisible clickable box).
+    if is_note && (st.hovered || st.selected) && st.editing.is_none() {
+        let text = annot.contents.clone().unwrap_or_default();
+        layer = layer.child(
             div()
                 .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(line_w))
-                .bg(hsla(color, opacity)),
-        ),
-        AnnotationKind::StrikeOut => placed(r).flex().items_center().child(
-            div().w_full().h(px(line_w)).bg(hsla(color, opacity)),
-        ),
-        AnnotationKind::Square | AnnotationKind::Line => placed(r)
-            .border(px(line_w))
-            .border_color(hsla(color, opacity)),
-        AnnotationKind::Circle => placed(r)
-            .rounded_full()
-            .border(px(line_w))
-            .border_color(hsla(color, opacity)),
-        AnnotationKind::TextNote => {
-            let size = (r.2.max(r.3)).clamp(18.0, 28.0);
-            let mut note = div()
-                .absolute()
-                .left(px(r.0))
-                .top(px(r.1))
-                .size(px(size))
-                .group("sticky-note")
-                .child(
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.0))
-                        .bg(hex(0xF59E0B))
-                        .border_1()
-                        .border_color(hex(0xB45309))
-                        .shadow_md()
-                        .text_size(px(size * 0.55))
-                        .text_color(hex(0x451A03))
-                        .child("✎"),
-                );
-            let mut bubble = div()
-                .absolute()
-                .left(px(size + 6.0))
-                .top_0()
+                .left(px(l + w + 6.0))
+                .top(px(t))
                 .w(px(200.0))
                 .p(px(8.0))
                 .rounded(px(6.0))
-                .bg(hex(0xFEF3C7))
+                .bg(theme.bg_surface_elevated)
                 .border_1()
-                .border_color(hex(0xF59E0B))
-                .shadow_lg()
+                .border_color(theme.border)
+                .shadow_sm()
                 .flex()
                 .flex_col()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(hex(0x92400E))
-                        .child(annot.author.clone().unwrap_or_else(|| "Note".into())),
-                )
+                .gap(px(2.0))
+                .when_some(annot.author.clone(), |d, a| {
+                    d.child(div().text_size(px(10.0)).text_color(theme.text_muted).child(a))
+                })
                 .child(
                     div()
                         .text_size(px(11.0))
-                        .text_color(hex(0x1C1917))
-                        .child(annot.contents.clone().unwrap_or_default()),
-                );
-            if !selected {
-                bubble = bubble
-                    .opacity(0.0)
-                    .group_hover("sticky-note", |s| s.opacity(1.0));
-            }
-            note = note.child(bubble);
-            note
-        }
-        AnnotationKind::FreeText => {
-            let fs = (11.0 * scale).clamp(8.0, 28.0);
-            placed(r)
-                .p(px(3.0))
-                .border_1()
-                .border_color(hsla(color, 0.9))
-                .bg(hexa(0xFFFFFFCC))
-                .overflow_hidden()
-                .text_size(px(fs))
-                .line_height(px(fs * 1.25))
-                .text_color(hex(0x111317))
-                .child(annot.contents.clone().unwrap_or_default())
-        }
-        AnnotationKind::Redact => placed(r)
-            .bg(hexa(0x111317DD))
-            .border_2()
-            .border_dashed()
-            .border_color(hex(0xDC2626))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-14.0))
-                    .left(px(-2.0))
-                    .child(pill("REDACT", hex(0xDC2626), hex(0xFFFFFF))),
-            ),
-        AnnotationKind::Stamp => {
-            let fs = (14.0 * scale).clamp(9.0, 36.0);
-            placed(r)
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .border_3()
-                .border_color(hsla(color, opacity.max(0.7)))
-                .bg(hsla(color, 0.08))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .px(px(4.0))
-                        .border_1()
-                        .border_color(hsla(color, opacity.max(0.7)))
-                        .rounded(px(3.0))
-                        .text_size(px(fs))
-                        .font_weight(FontWeight::EXTRA_BOLD)
-                        .text_color(solid)
-                        .whitespace_nowrap()
-                        .child(
-                            annot
-                                .contents
-                                .clone()
-                                .unwrap_or_else(|| "APPROVED".into())
-                                .to_uppercase(),
-                        ),
-                )
-        }
-        AnnotationKind::Ink => {
-            let paths: Vec<Vec<(f32, f32)>> = annot
-                .ink_paths
-                .iter()
-                .map(|p| {
-                    p.iter()
-                        .map(|&(x, y)| {
-                            let (dx, dy) = pdf_point_to_display(
-                                x, y, geom.page_w, geom.page_h, geom.disp_w, geom.disp_h,
-                            );
-                            (dx - r.0, dy - r.1)
-                        })
-                        .collect()
-                })
-                .collect();
-            let stroke_color = hsla(color, opacity);
-            let width = line_w;
-            let mut el = placed(r).border_1().border_dashed().border_color(hsla(color, 0.35));
-            if paths.iter().all(|p| p.len() < 2) {
-                el = el.child(
-                    div()
-                        .absolute()
-                        .bottom(px(1.0))
-                        .right(px(2.0))
-                        .text_size(px(9.0))
-                        .text_color(solid)
-                        .child("✎ ink"),
-                );
-            } else {
-                el = el.child(
-                    canvas(
-                        |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            for p in &paths {
-                                if p.len() < 2 {
-                                    continue;
-                                }
-                                let mut b = PathBuilder::stroke(px(width));
-                                b.move_to(point(
-                                    bounds.origin.x + px(p[0].0),
-                                    bounds.origin.y + px(p[0].1),
-                                ));
-                                for &(x, y) in &p[1..] {
-                                    b.line_to(point(
-                                        bounds.origin.x + px(x),
-                                        bounds.origin.y + px(y),
-                                    ));
-                                }
-                                if let Ok(path) = b.build() {
-                                    window.paint_path(path, stroke_color);
-                                }
-                            }
-                        },
-                    )
-                    .absolute()
-                    .size_full(),
-                );
-            }
-            el
-        }
-        AnnotationKind::Link => placed(r)
-            .border_b_1()
-            .border_color(hexa(0x6B8EC955)),
-        AnnotationKind::Other(_) => placed(r)
-            .border_1()
-            .border_dashed()
-            .border_color(theme.text_muted.opacity(0.6)),
-    };
+                        .text_color(theme.text_primary)
+                        .child(if text.is_empty() { "Empty note".to_string() } else { text }),
+                ),
+        );
+    }
 
-    if !placing {
+    // Inline editor.
+    if let Some(buf) = st.editing {
+        let fs = (11.0 * geom.scale()).clamp(9.0, 28.0);
+        let (el, w_box) = if is_note {
+            (placed((l + w + 6.0, t, 200.0, 64.0)), 200.0)
+        } else {
+            (placed((l, t, w.max(40.0), h.max(fs * 1.6))), w)
+        };
+        let overflows = buf.chars().count() as f32 * fs * 0.5 > w_box * (h / fs).max(1.0);
+        let mut col = div().flex().flex_col().size_full().overflow_hidden();
+        if overflows {
+            col = col.justify_end();
+        }
+        layer = layer.child(
+            el.p(px(4.0))
+                .rounded(px(3.0))
+                .bg(gpui::white())
+                .border_1()
+                .border_color(theme.accent)
+                .shadow_sm()
+                .text_size(px(fs))
+                .line_height(px(fs * 1.3))
+                .text_color(rgb(0x111317))
+                .child(
+                    col.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_end()
+                            .child(div().child(buf.to_string()))
+                            .child(caret(theme.accent, fs * 1.1)),
+                    ),
+                ),
+        );
+    }
+
+    if st.selected && st.interactive {
+        let ring = div()
+            .absolute()
+            .left(px(l - 3.0))
+            .top(px(t - 3.0))
+            .w(px(w + 6.0))
+            .h(px(h + 6.0))
+            .rounded(px(3.0))
+            .border_1()
+            .border_color(theme.accent);
+        // Keep the delete button fully inside the page so the overlay never clips it.
+        let btn = 18.0;
+        let bx = (l + w - 6.0).clamp(2.0, (geom.disp_w - btn - 2.0).max(2.0));
+        let by = (t - 12.0).clamp(2.0, (geom.disp_h - btn - 2.0).max(2.0));
+        let page_index = annot.page_index;
         let id = annot.id.clone();
         let d = dispatch.clone();
-        body = body.cursor_pointer().on_mouse_down(
-            MouseButton::Left,
-            move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                d(UiAction::SelectAnnotation(Some(id.clone())), window, cx);
-            },
-        );
+        let danger = theme.danger;
+        let hover_bg = theme.bg_hover;
+        let delete = div()
+            .id(SharedString::from(format!("annot-del-{}", annot.id)))
+            .absolute()
+            .left(px(bx))
+            .top(px(by))
+            .size(px(btn))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(theme.bg_surface_elevated)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_sm()
+            .text_color(theme.text_secondary)
+            .text_size(px(12.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(danger).text_color(gpui::white()).border_color(hover_bg))
+            .child("×")
+            .on_mouse_down(
+                MouseButton::Left,
+                move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                    cx.stop_propagation();
+                    d(UiAction::RemoveAnnotation { page_index, id: id.clone() }, window, cx);
+                },
+            );
+        layer = layer.child(ring).child(delete);
     }
-
-    if !selected {
-        return body.into_any_element();
-    }
-
-    // Selected: cobalt ring + delete pill, wrapped in a container sized to the annotation.
-    let (l, t, w, h) = if annot.kind == AnnotationKind::TextNote {
-        let size = (r.2.max(r.3)).clamp(18.0, 28.0);
-        (r.0, r.1, size, size)
-    } else {
-        (r.0, r.1, r.2.max(1.0), r.3.max(1.0))
-    };
-    let ring = div()
-        .absolute()
-        .left(px(l - 3.0))
-        .top(px(t - 3.0))
-        .w(px(w + 6.0))
-        .h(px(h + 6.0))
-        .rounded(px(3.0))
-        .border_1()
-        .border_color(theme.accent);
-    let page_index = annot.page_index;
-    let id = annot.id.clone();
-    let d = dispatch.clone();
-    let danger = theme.danger;
-    let delete = div()
-        .absolute()
-        .left(px(l + w - 6.0))
-        .top(px(t - 12.0))
-        .size(px(18.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(hexa(0x1C1C1FE6))
-        .border_1()
-        .border_color(hexa(0xFFFFFF33))
-        .shadow_sm()
-        .text_color(hex(0xEAEAEF))
-        .text_size(px(12.0))
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover(move |s| s.bg(danger))
-        .child("×")
-        .on_mouse_down(
-            MouseButton::Left,
-            move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                d(
-                    UiAction::RemoveAnnotation {
-                        page_index,
-                        id: id.clone(),
-                    },
-                    window,
-                    cx,
-                );
-            },
-        );
-
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .child(body)
-        .child(ring)
-        .child(delete)
-        .into_any_element()
+    layer.into_any_element()
 }
 
 fn render_field(
@@ -747,41 +770,30 @@ fn render_field(
     tab: &DocumentTab,
     field: &FormFieldInfo,
     page_index: usize,
-    geom: PageGeom,
+    geom: &PageGeom,
     theme: &Theme,
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
     let r = geom.rect(field.rect);
     let tool = state.tool;
-    let placing = is_placement_tool(tool);
+    let interactive = is_interactive_tool(tool);
     let selected = tab.selected_field_name.as_deref() == Some(field.name.as_str());
     let form_edit = tool == ToolMode::FormEdit;
-    // Muted slate: invisible at rest, ultra-faint hairline on hover, crisp when selected/editing.
-    let cobalt = hex(0x6B8EC9);
-    let hairline = hexa(0x6B8EC955);
-    let rest = hexa(0x00000000);
-    let tint = hexa(0x6B8EC910);
-    // In Forms mode fields are revealed with the faint hairline so they can be found.
+    let accent = theme.accent;
+    let hairline = theme.accent.opacity(0.4);
+    let rest = gpui::transparent_black();
+    let tint = theme.accent_soft;
+    // In Forms mode fields are outlined so they can be found.
     let idle_border = if form_edit { hairline } else { rest };
     let name = field.name.clone();
     let d = dispatch.clone();
+    let signature_target_ok = interactive || tool == ToolMode::SignPlace;
 
-    let mut el = placed(r);
+    let mut el = placed(r).id(SharedString::from(format!("field-{page_index}-{}-{}", field.name, r.0 as i32 * 7 + r.1 as i32)));
 
     match &field.kind {
         FormFieldKind::Signature if field.is_signed => {
-            el = el
-                .rounded(px(3.0))
-                .border_1()
-                .border_color(hexa(0x5FA88244))
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(-7.0))
-                        .right(px(-3.0))
-                        .child(pill("Signed", hexa(0x1C1C1FCC), hex(0x8CC4A4))),
-                );
-            if !placing {
+            if interactive {
                 el = el.cursor_pointer().on_mouse_down(
                     MouseButton::Left,
                     move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
@@ -797,21 +809,11 @@ fn render_field(
                 .rounded(px(3.0))
                 .border_1()
                 .border_dashed()
-                .border_color(hexa(0x6B8EC988))
-                .hover(move |s| s.bg(tint))
-                .cursor_pointer()
-                // The badge hangs off the top-right corner so it never collides with any
-                // placeholder text ("Sign here", "X ____") printed inside the PDF's own box.
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(-7.0))
-                        .right(px(-3.0))
-                        .child(pill("Sign", hexa(0x1C1C1FCC), hex(0xEAEAEF))),
-                );
-            // Signature fields stay clickable with SignPlace: targeting a real field beats free placement.
-            if !placing || tool == ToolMode::SignPlace {
-                el = el.on_mouse_down(
+                .border_color(if selected || form_edit { hairline } else { rest })
+                .hover(move |s| s.bg(tint).border_color(hairline));
+            // Signature fields stay clickable with the Sign tool: targeting a real field beats free placement.
+            if signature_target_ok {
+                el = el.cursor_pointer().on_mouse_down(
                     MouseButton::Left,
                     move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                         cx.stop_propagation();
@@ -830,147 +832,120 @@ fn render_field(
         }
         FormFieldKind::Checkbox | FormFieldKind::Radio => {
             let is_radio = matches!(field.kind, FormFieldKind::Radio);
-            let mark_size = (r.3.min(r.2) * 0.8).max(8.0);
             el = el
-                .flex()
-                .items_center()
-                .justify_center()
                 .border_1()
-                .border_color(if selected { cobalt } else { idle_border })
-                .bg(rest)
-                .when_radio(is_radio)
-                .when_checked(field.is_checked, mark_size, is_radio);
-            if field.is_readonly {
-                el = el.child(
-                    div()
-                        .absolute()
-                        .top(px(-6.0))
-                        .right(px(-6.0))
-                        .text_size(px(8.0))
-                        .child("🔒"),
-                );
-            } else {
+                .border_color(if selected { accent } else { idle_border })
+                .rounded(px(if is_radio { 999.0 } else { 2.0 }));
+            if !field.is_readonly && interactive {
                 el = el.hover(move |s| s.bg(tint).border_color(hairline));
-                if !placing {
-                    let checked = field.is_checked;
-                    el = el.cursor_pointer().on_mouse_down(
-                        MouseButton::Left,
-                        move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                            cx.stop_propagation();
-                            d(
-                                UiAction::ToggleCheckbox {
-                                    name: name.clone(),
-                                    checked: !checked,
-                                },
-                                window,
-                                cx,
-                            );
-                        },
-                    );
-                }
+                let checked = field.is_checked;
+                let export = field.export_value.clone().unwrap_or_else(|| "Yes".to_string());
+                el = el.cursor_pointer().on_mouse_down(
+                    MouseButton::Left,
+                    move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                        cx.stop_propagation();
+                        d(UiAction::SelectField(None), window, cx);
+                        if is_radio {
+                            // Clicking the selected option keeps it selected.
+                            if !checked {
+                                d(UiAction::SetRadio { name: name.clone(), export_value: export.clone() }, window, cx);
+                            }
+                        } else {
+                            d(UiAction::ToggleCheckbox { name: name.clone(), checked: !checked }, window, cx);
+                        }
+                    },
+                );
             }
         }
         FormFieldKind::Text => {
             let editing = tab.editing_field_name.as_deref() == Some(field.name.as_str());
             let fs = (r.3 * 0.62).clamp(8.0, 16.0);
-            el = el
-                .flex()
-                .items_center()
-                .px(px(2.0))
-                .overflow_hidden()
-                .text_size(px(fs))
-                .text_color(hex(0x111317));
             if editing {
                 // Opaque paper fill so the live buffer fully covers the PDF's rendered value.
+                let buf = tab.editing_field_buffer.as_str();
+                let multiline = field.is_multiline;
+                let est = buf.chars().count() as f32 * fs * 0.52;
+                let overflows = if multiline { est > (r.2 - 6.0) * ((r.3 / (fs * 1.3)).floor().max(1.0)) } else { est > r.2 - 8.0 };
+                let mut inner = div().size_full().overflow_hidden().flex().text_size(px(fs)).line_height(px(fs * 1.3));
+                if multiline {
+                    inner = inner.flex_col();
+                    if overflows {
+                        inner = inner.justify_end();
+                    }
+                } else {
+                    inner = inner.flex_row().items_center();
+                    if overflows {
+                        inner = inner.justify_end();
+                    }
+                }
+                let text = div().flex_none().child(buf.to_string()).when(!multiline, |d| d.whitespace_nowrap());
                 el = el
-                    .bg(hex(0xFFFFFF))
-                    .text_color(hex(0x0F172A))
+                    .px(px(3.0))
+                    .py(px(1.0))
+                    .bg(gpui::white())
+                    .text_color(rgb(0x111317))
                     .border_1()
-                    .border_color(cobalt)
+                    .border_color(accent)
                     .rounded(px(2.0))
-                    .child(div().whitespace_nowrap().child(tab.editing_field_buffer.clone()))
-                    .child(div().w(px(1.5)).h(px(fs * 1.1)).bg(cobalt));
+                    .child(
+                        inner
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .flex_row()
+                                    .items_end()
+                                    .child(text)
+                                    .child(caret(accent, fs * 1.1)),
+                            ),
+                    );
             } else {
                 el = el
                     .border_1()
                     .rounded(px(2.0))
-                    .border_color(if selected { cobalt } else { idle_border })
-                    .bg(if selected { tint } else { rest })
-                    .hover(move |s| s.bg(tint).border_color(hairline));
+                    .border_color(if selected { accent } else { idle_border })
+                    .bg(if selected { tint } else { rest });
+                if !field.is_readonly && interactive {
+                    el = el.hover(move |s| s.bg(tint).border_color(hairline));
+                }
             }
-            if field.is_readonly {
-                el = el.child(
-                    div()
-                        .absolute()
-                        .top(px(-6.0))
-                        .right(px(-6.0))
-                        .text_size(px(8.0))
-                        .child("🔒"),
-                );
-            }
-            if !placing {
+            if !field.is_readonly && interactive {
+                let already = editing;
                 el = el.cursor_text().on_mouse_down(
                     MouseButton::Left,
                     move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                         cx.stop_propagation();
-                        d(UiAction::SelectField(Some(name.clone())), window, cx);
+                        // Re-clicking the field being edited is a no-op.
+                        if !already {
+                            d(UiAction::SelectAnnotation(None), window, cx);
+                            d(UiAction::SelectField(Some(name.clone())), window, cx);
+                        }
                     },
                 );
             }
         }
         FormFieldKind::Dropdown | FormFieldKind::ListBox => {
-            // The PDF already renders the field's value: draw only a transparent hit-area with a
-            // border and a small caret badge, never the value text itself (avoids double text).
-            let caret_size = (r.3 * 0.55).clamp(7.0, 11.0);
+            // The PDF already renders the field's value; draw only a hit area.
             el = el
                 .rounded(px(2.0))
                 .border_1()
-                .border_color(if selected { cobalt } else { idle_border })
-                .bg(if selected { tint } else { rest })
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(px(2.0))
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .px(px(3.0))
-                                .rounded(px(6.0))
-                                .bg(hex(0xFFFFFF))
-                                .border_1()
-                                .border_color(hexa(0x0000001A))
-                                .text_size(px(caret_size))
-                                .line_height(px(caret_size + 2.0))
-                                .text_color(hex(0x6B6B73))
-                                .child("▾"),
-                        ),
-                );
-            if !field.is_readonly {
+                .border_color(if selected { accent } else { idle_border })
+                .bg(if selected { tint } else { rest });
+            if !field.is_readonly && interactive {
                 el = el.hover(move |s| s.bg(tint).border_color(hairline));
-                if !placing {
-                    let options = field.options.clone();
-                    let value = field.value.clone();
-                    el = el.cursor_pointer().on_mouse_down(
-                        MouseButton::Left,
-                        move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                            cx.stop_propagation();
-                            d(UiAction::SelectField(Some(name.clone())), window, cx);
-                            if let Some(next) = next_option(&options, value.as_deref()) {
-                                d(
-                                    UiAction::UpdateFormField {
-                                        name: name.clone(),
-                                        value: next,
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            }
-                        },
-                    );
-                }
+                let options = field.options.clone();
+                let value = field.value.clone();
+                el = el.cursor_pointer().on_mouse_down(
+                    MouseButton::Left,
+                    move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                        cx.stop_propagation();
+                        d(UiAction::SelectAnnotation(None), window, cx);
+                        d(UiAction::SelectField(Some(name.clone())), window, cx);
+                        if let Some(next) = next_option(&options, value.as_deref()) {
+                            d(UiAction::UpdateFormField { name: name.clone(), value: next }, window, cx);
+                        }
+                    },
+                );
             }
         }
         FormFieldKind::Button | FormFieldKind::Unknown(_) => {
@@ -978,9 +953,9 @@ fn render_field(
                 el = el
                     .border_1()
                     .border_dashed()
-                    .border_color(if selected { cobalt } else { theme.text_muted });
+                    .border_color(if selected { accent } else { theme.text_muted });
             }
-            if !placing {
+            if interactive {
                 el = el.on_mouse_down(
                     MouseButton::Left,
                     move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
@@ -993,36 +968,6 @@ fn render_field(
     }
 
     el.into_any_element()
-}
-
-/// Small style extensions for checkbox/radio rendering.
-trait ToggleStyle: Sized {
-    fn when_radio(self, radio: bool) -> Self;
-    fn when_checked(self, checked: bool, size: f32, radio: bool) -> Self;
-}
-
-impl ToggleStyle for Div {
-    fn when_radio(self, radio: bool) -> Self {
-        if radio { self.rounded_full() } else { self.rounded(px(2.0)) }
-    }
-
-    fn when_checked(self, checked: bool, size: f32, radio: bool) -> Self {
-        if !checked {
-            return self;
-        }
-        if radio {
-            self.child(div().size(px(size * 0.55)).rounded_full().bg(hex(0x1D4ED8)))
-        } else {
-            self.child(
-                div()
-                    .text_size(px(size))
-                    .line_height(px(size))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(hex(0x1D4ED8))
-                    .child("✓"),
-            )
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1180,13 +1125,41 @@ mod tests {
         assert!(approx(h.a, 0.25));
     }
 
+    fn rotated_info(rotation: i32) -> PageInfo {
+        PageInfo { index: 0, width_pt: 200.0, height_pt: 100.0, rotation, origin_x: 10.0, origin_y: 20.0 }
+    }
+
     #[test]
-    fn hex_helpers_match_spec_colors() {
-        let amber: Rgba = rgba(0xF59E0B55);
-        assert!(approx(amber.r, 0xF5 as f32 / 255.0));
-        assert!(approx(amber.a, 0x55 as f32 / 255.0));
-        let redact: Rgba = rgba(0x111317DD);
-        assert!(approx(redact.a, 0xDD as f32 / 255.0));
+    fn page_geom_roundtrips_with_rotation_and_crop_origin() {
+        for rot in [0, 90, 180, 270] {
+            let g = PageGeom { info: rotated_info(rot), disp_w: 0.0, disp_h: 0.0 };
+            let (dw, dh) = g.info.display_size();
+            let g = PageGeom { disp_w: dw * 2.0, disp_h: dh * 2.0, ..g };
+            let r = PdfRect::new(40.0, 50.0, 90.0, 70.0);
+            let (l, t, w, h) = g.rect(r);
+            let back = g.rect_to_pdf(l, t, w, h);
+            assert!(approx(back.x1, r.x1) && approx(back.y1, r.y1), "rot {rot}");
+            assert!(approx(back.x2, r.x2) && approx(back.y2, r.y2), "rot {rot}");
+            // A click at the display centre maps to the crop-box centre.
+            let (cx, cy) = g.to_pdf(g.disp_w / 2.0, g.disp_h / 2.0);
+            assert!(approx(cx, 110.0) && approx(cy, 70.0), "rot {rot}: {cx},{cy}");
+        }
+    }
+
+    #[test]
+    fn drag_annotations_and_ink() {
+        let b = PdfRect::new(0.0, 0.0, 612.0, 792.0);
+        let a = new_annotation_from_drag(ToolMode::Rectangle, 1, PdfRect::new(50.0, 60.0, 150.0, 120.0), &[], b, [1.0, 0.0, 0.0])
+            .unwrap();
+        assert_eq!(a.kind, AnnotationKind::Square);
+        assert!(approx(a.rect.width(), 100.0));
+        assert!(new_annotation_from_drag(ToolMode::Rectangle, 1, PdfRect::new(5.0, 5.0, 5.2, 5.2), &[], b, [0.0; 3]).is_none());
+        let pts = [(10.0, 10.0), (20.0, 30.0), (40.0, 15.0)];
+        let ink = new_annotation_from_drag(ToolMode::Ink, 0, PdfRect::new(0.0, 0.0, 0.0, 0.0), &pts, b, [0.0; 3]).unwrap();
+        assert_eq!(ink.kind, AnnotationKind::Ink);
+        assert_eq!(ink.ink_paths[0].len(), 3);
+        assert!(ink.rect.x1 <= 10.0 && ink.rect.y2 >= 30.0);
+        assert!(new_annotation_from_drag(ToolMode::Ink, 0, b, &pts[..1], b, [0.0; 3]).is_none());
     }
 
     #[test]
@@ -1219,7 +1192,7 @@ mod tests {
             assert!(!is_placement_tool(t));
             assert!(placement_hint(t).is_none());
         }
-        assert!(placement_hint(ToolMode::Redact).unwrap().contains("Redaction"));
+        assert!(placement_hint(ToolMode::Redact).unwrap().contains("redaction"));
     }
 
     #[test]
@@ -1232,7 +1205,6 @@ mod tests {
             (ToolMode::StickyNote, AnnotationKind::TextNote),
             (ToolMode::Rectangle, AnnotationKind::Square),
             (ToolMode::Redact, AnnotationKind::Redact),
-            (ToolMode::Ink, AnnotationKind::Ink),
         ];
         for (tool, kind) in cases {
             for &(x, y) in &[(0.0, 0.0), (306.0, 396.0), (612.0, 792.0)] {
@@ -1245,11 +1217,9 @@ mod tests {
                 assert!(a.rect.x2 <= 612.0 + EPS && a.rect.y2 <= 792.0 + EPS);
                 assert!(a.rect.width() > 0.0 && a.rect.height() > 0.0);
                 assert!(!a.id.is_empty());
-                if kind == AnnotationKind::Ink {
-                    assert!(a.ink_paths.iter().any(|p| p.len() >= 2));
-                }
             }
         }
+        assert!(new_annotation_for_tool(ToolMode::Ink, 0, 1.0, 1.0, 612.0, 792.0, [0.0; 3]).is_none());
         assert!(new_annotation_for_tool(ToolMode::SignPlace, 0, 1.0, 1.0, 612.0, 792.0, [0.0; 3]).is_none());
         assert!(new_annotation_for_tool(ToolMode::Select, 0, 1.0, 1.0, 612.0, 792.0, [0.0; 3]).is_none());
     }

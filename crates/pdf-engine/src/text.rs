@@ -413,6 +413,36 @@ fn run_match_rects(runs: &[TextRun], needle: &[char], case_sensitive: bool) -> V
     rects
 }
 
+/// Bounding boxes of the words on a page (user space), for snapping selection-style
+/// annotations to text. Falls back to whole text runs when glyph geometry is unavailable.
+pub fn page_word_rects(doc: &Document, page_index: usize) -> Vec<PdfRect> {
+    let Some(page_id) = doc.get_pages().values().copied().nth(page_index) else {
+        return Vec::new();
+    };
+    let Some(ops) = page_operations(doc, page_id) else { return Vec::new() };
+    let mut out = Vec::new();
+    for run in text_runs(doc, page_id, &ops) {
+        let chars: Vec<char> = run.text.chars().collect();
+        if chars.len() == run.glyphs.len() && !chars.is_empty() {
+            let mut cur: Option<PdfRect> = None;
+            for (c, g) in chars.iter().zip(&run.glyphs) {
+                if c.is_whitespace() {
+                    out.extend(cur.take());
+                } else {
+                    cur = Some(match cur {
+                        Some(r) => union(&r, &g.rect),
+                        None => g.rect,
+                    });
+                }
+            }
+            out.extend(cur);
+        } else if let Some(r) = run.rect {
+            out.push(r);
+        }
+    }
+    out
+}
+
 pub fn search_text(doc: &Document, query: &str, case_sensitive: bool) -> Vec<SearchMatch> {
     let needle: Vec<char> = query.chars().map(|c| fold(c, case_sensitive)).collect();
     if needle.is_empty() {

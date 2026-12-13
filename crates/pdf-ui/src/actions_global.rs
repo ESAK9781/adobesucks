@@ -421,7 +421,7 @@ impl UnbindPdfApp {
             for p in pdfs {
                 self.open_path(p, cx);
             }
-            self.prerender_active(8);
+            self.prerender_active(cx);
         }
         cx.notify();
     }

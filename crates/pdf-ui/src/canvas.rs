@@ -2,12 +2,13 @@
 //! (continuous / single / facing), reading-mode tinting, and the welcome screen.
 
 use crate::state::{
-    ActionDispatcher, DocumentTab, ModalKind, ReadingMode, UiAction, ViewMode, WorkspaceState,
+    ActionDispatcher, DocumentTab, FitMode, ModalKind, ReadingMode, ToolMode, UiAction, ViewMode,
+    WorkspaceState,
 };
 use crate::theme::Theme;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, BoxShadow, ClickEvent, FontWeight, Hsla, ObjectFit, RenderImage, ScrollHandle,
+    AnyElement, BoxShadow, ClickEvent, CursorStyle, FontWeight, Hsla, ObjectFit, RenderImage, ScrollHandle,
     SharedString, div, img, point, px, rgba,
 };
 use pdf_engine::{PageInfo, RenderedPage};
@@ -36,11 +37,7 @@ pub fn zoom_bucket(zoom: f32) -> u32 {
 
 /// Displayed page size in points, with `/Rotate` applied.
 pub fn display_page_size_pt(info: &PageInfo) -> (f32, f32) {
-    if info.rotation.rem_euclid(180) == 90 {
-        (info.height_pt, info.width_pt)
-    } else {
-        (info.width_pt, info.height_pt)
-    }
+    info.display_size()
 }
 
 /// Convert a straight RGBA8 buffer into the BGRA8 layout GPUI's `RenderImage` expects.
@@ -116,6 +113,26 @@ pub fn pages_to_render(tab: &DocumentTab) -> Vec<usize> {
     order
 }
 
+/// Like [`pages_to_render`], but in the continuous layout only pages in (or one beyond) the
+/// scrolled viewport, given as the first and last visible scroll items.
+pub fn pages_to_render_visible(tab: &DocumentTab, visible: Option<(usize, usize)>) -> Vec<usize> {
+    let count = tab.page_infos.len();
+    match (tab.view_mode, visible) {
+        (ViewMode::Continuous, Some((first, last))) if count > 0 => {
+            let cur = tab.current_page.min(count - 1);
+            let lo = first.min(last).saturating_sub(1);
+            let hi = (first.max(last) + 1).min(count - 1);
+            let mut pages: Vec<usize> = (lo..=hi).collect();
+            if !pages.contains(&cur) && cur.abs_diff(lo) <= 2 {
+                pages.push(cur);
+            }
+            pages.sort_by_key(|p| p.abs_diff(cur));
+            pages
+        }
+        _ => pages_to_render(tab),
+    }
+}
+
 /// Render visible pages + nearby thumbnails into the tab caches.
 ///
 /// Returns `true` when more work is pending (call again on the next frame).
@@ -129,12 +146,15 @@ pub fn ensure_pages_rendered(tab: &mut DocumentTab, scale_factor: f32) -> bool {
 
     // Drop renders from other zoom levels so memory doesn't balloon while zooming.
     tab.page_cache.retain(|(_, b), _| *b == bucket);
+    tab.page_ver.retain(|(_, b), _| *b == bucket);
 
     let mut pending = false;
     let mut rendered = 0usize;
     let render_scale = (tab.zoom * scale_factor).clamp(0.1, 12.0);
     for page in pages_to_render(tab) {
-        if tab.page_cache.contains_key(&(page, bucket)) {
+        if tab.page_cache.contains_key(&(page, bucket))
+            && tab.page_ver.get(&(page, bucket)).copied() == Some(tab.doc_version)
+        {
             continue;
         }
         if rendered >= MAX_PAGE_RENDERS_PER_PASS {
@@ -144,6 +164,7 @@ pub fn ensure_pages_rendered(tab: &mut DocumentTab, scale_factor: f32) -> bool {
         match tab.doc.render_page(page, render_scale) {
             Ok(r) => {
                 tab.page_cache.insert((page, bucket), rendered_page_to_render_image(r));
+                tab.page_ver.insert((page, bucket), tab.doc_version);
             }
             Err(e) => {
                 log::warn!("failed to render page {page}: {e}");
@@ -159,6 +180,7 @@ pub fn ensure_pages_rendered(tab: &mut DocumentTab, scale_factor: f32) -> bool {
                     page_height_pt: h,
                 };
                 tab.page_cache.insert((page, bucket), rendered_page_to_render_image(blank));
+                tab.page_ver.insert((page, bucket), tab.doc_version);
             }
         }
         rendered += 1;
@@ -174,7 +196,7 @@ pub fn ensure_pages_rendered(tab: &mut DocumentTab, scale_factor: f32) -> bool {
     };
     let mut thumbs = 0usize;
     for page in lo..hi {
-        if tab.thumb_cache.contains_key(&page) {
+        if tab.thumb_cache.contains_key(&page) && tab.thumb_ver.get(&page).copied() == Some(tab.doc_version) {
             continue;
         }
         if thumbs >= MAX_THUMB_RENDERS_PER_PASS {
@@ -184,6 +206,7 @@ pub fn ensure_pages_rendered(tab: &mut DocumentTab, scale_factor: f32) -> bool {
         match tab.doc.render_thumbnail(page, thumb_px) {
             Ok(r) => {
                 tab.thumb_cache.insert(page, rendered_page_to_render_image(r));
+                tab.thumb_ver.insert(page, tab.doc_version);
             }
             Err(e) => log::warn!("failed to render thumbnail {page}: {e}"),
         }
@@ -276,6 +299,28 @@ fn on_click_dispatch(
     move |_, window, cx| dispatch(action.clone(), window, cx)
 }
 
+/// Best available bitmap for `page`: the exact render for the current zoom/version when
+/// present, otherwise the nearest stale bitmap (so zooming or editing never flashes a
+/// blurry thumbnail), otherwise the thumbnail.
+fn page_image(tab: &DocumentTab, page: usize) -> Option<Arc<RenderImage>> {
+    let bucket = zoom_bucket(tab.zoom);
+    if let Some(img) = tab.page_cache.get(&(page, bucket))
+        && tab.page_ver.get(&(page, bucket)).copied().unwrap_or(0) == tab.doc_version
+    {
+        return Some(img.clone());
+    }
+    let nearest = tab
+        .page_cache
+        .iter()
+        .filter(|((p, _), _)| *p == page)
+        .min_by_key(|((_, b), _)| {
+            let exact_bucket = *b == bucket;
+            (!exact_bucket, (*b as i64 - bucket as i64).unsigned_abs())
+        })
+        .map(|(_, img)| img.clone());
+    nearest.or_else(|| tab.thumb_cache.get(&page).cloned())
+}
+
 fn render_document(
     state: &WorkspaceState,
     tab: &DocumentTab,
@@ -285,6 +330,9 @@ fn render_document(
     let theme = state.theme;
     let count = tab.page_infos.len();
 
+    // Pages are children of the scroll container itself (the scroll handle indexes them).
+    // Each uses auto side margins: centered when narrower than the viewport, left-aligned
+    // (and fully scrollable) when wider.
     let mut stack = div()
         .id(SharedString::from(format!("canvas-scroll-{}", tab.id)))
         .size_full()
@@ -293,18 +341,21 @@ fn render_document(
         .bg(theme.bg_canvas)
         .flex()
         .flex_col()
-        .items_center()
         .gap(px(PAGE_GAP_PX))
         .p(px(CANVAS_PADDING_PX))
         .pb(px(HUD_SCROLL_CLEARANCE_PX));
     if let Some(handle) = scroll {
         stack = stack.track_scroll(handle);
     }
+    if state.tool == ToolMode::Hand {
+        stack = stack.cursor(if state.panning { CursorStyle::ClosedHand } else { CursorStyle::OpenHand });
+    }
 
     if count == 0 {
         stack = stack.child(
             div()
                 .mt(px(80.0))
+                .mx_auto()
                 .text_color(theme.text_muted)
                 .child("This document has no pages."),
         );
@@ -322,7 +373,7 @@ fn render_document(
             ViewMode::FacingTwoUp => {
                 let mut page = 0;
                 while page < count {
-                    let mut row = div().flex().flex_row().items_start().gap(px(PAGE_GAP_PX));
+                    let mut row = div().flex().flex_none().flex_row().mx_auto().items_start().gap(px(PAGE_GAP_PX));
                     row = row.child(render_page(state, tab, page, dispatch.clone()));
                     if page + 1 < count {
                         row = row.child(render_page(state, tab, page + 1, dispatch.clone()));
@@ -347,7 +398,7 @@ fn render_document(
         .into_any_element()
 }
 
-/// Subtle full-viewport framing for night mode (pages themselves are tinted per page).
+/// Subtle full-viewport framing for dim mode (pages themselves are tinted per page).
 fn reading_mode_frame(mode: ReadingMode) -> Option<AnyElement> {
     match mode {
         ReadingMode::NightInvert => Some(
@@ -367,7 +418,7 @@ fn page_tint(mode: ReadingMode) -> Option<Hsla> {
         ReadingMode::Normal => None,
         // Warm paper tone multiplied over the page.
         ReadingMode::Sepia => Some(rgba(0xC08A3A40).into()),
-        // Dim the bright white page for night reading.
+        // Dim the bright white page for low-light reading.
         ReadingMode::NightInvert => Some(rgba(0x0E0E109E).into()),
     }
 }
@@ -385,46 +436,37 @@ fn render_page(
     let display_h = (h_pt * tab.zoom).max(1.0);
     let is_current = page == tab.current_page;
 
-    let image: AnyElement = match tab.page_cache.get(&(page, zoom_bucket(tab.zoom))) {
-        Some(render) => img(render.clone())
+    let image: AnyElement = match page_image(tab, page) {
+        Some(render) => img(render)
             .w(px(display_w))
             .h(px(display_h))
             .object_fit(ObjectFit::Fill)
             .into_any_element(),
-        None => {
-            // Fall back to an upscaled thumbnail while the full render is pending.
-            match tab.thumb_cache.get(&page) {
-                Some(thumb) => img(thumb.clone())
-                    .w(px(display_w))
-                    .h(px(display_h))
-                    .object_fit(ObjectFit::Fill)
-                    .into_any_element(),
-                None => div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(rgba(0x8A8A92FF))
-                    .text_sm()
-                    .child("Rendering…")
-                    .into_any_element(),
-            }
-        }
+        None => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(rgba(0x8A8A92FF))
+            .text_sm()
+            .child("Rendering…")
+            .into_any_element(),
     };
 
+    // Quiet, tight shadow like a sheet of paper on a desk.
     let shadow = vec![
         BoxShadow {
-            color: rgba(0x00000040).into(),
-            offset: point(px(0.0), px(2.0)),
-            blur_radius: px(6.0),
+            color: rgba(0x00000026).into(),
+            offset: point(px(0.0), px(1.0)),
+            blur_radius: px(3.0),
             spread_radius: px(0.0),
             inset: false,
         },
         BoxShadow {
-            color: rgba(0x00000030).into(),
-            offset: point(px(0.0), px(12.0)),
-            blur_radius: px(28.0),
-            spread_radius: px(-4.0),
+            color: rgba(0x00000014).into(),
+            offset: point(px(0.0), px(4.0)),
+            blur_radius: px(12.0),
+            spread_radius: px(-2.0),
             inset: false,
         },
     ];
@@ -442,9 +484,6 @@ fn render_page(
     if let Some(tint) = page_tint(state.reading_mode) {
         sheet = sheet.child(div().absolute().inset_0().bg(tint));
     }
-    if is_current && tab.page_infos.len() > 1 && tab.view_mode != ViewMode::SinglePage {
-        sheet = sheet.border_1().border_color(theme.border);
-    }
     sheet = sheet.child(
         div()
             .absolute()
@@ -456,30 +495,28 @@ fn render_page(
 
     div()
         .flex()
+        .flex_none()
         .flex_col()
+        .mx_auto()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .child(sheet)
         .child(
             div()
-                .px(px(10.0))
-                .py(px(2.0))
-                .rounded_full()
                 .text_xs()
-                .bg(if is_current { theme.bg_active } else { gpui::transparent_black() })
                 .text_color(if is_current { theme.text_secondary } else { theme.text_muted })
                 .child(format!("{}", page + 1)),
         )
         .into_any_element()
 }
 
-/// Height of the floating bottom HUD pill.
-const HUD_HEIGHT_PX: f32 = 32.0;
+/// Height of the floating bottom HUD.
+const HUD_HEIGHT_PX: f32 = 28.0;
 /// Bottom padding under the page stack so the floating HUD never covers page content.
 const HUD_SCROLL_CLEARANCE_PX: f32 = 64.0;
 
 fn hud_divider(theme: &Theme) -> gpui::Div {
-    div().flex_none().w(px(1.0)).h(px(14.0)).mx(px(2.0)).bg(theme.border_subtle)
+    div().flex_none().w(px(1.0)).h(px(14.0)).mx(px(4.0)).bg(theme.border)
 }
 
 fn hud_button(
@@ -493,15 +530,14 @@ fn hud_button(
     let mut b = div()
         .id(id)
         .flex_none()
-        .min_w(px(22.0))
+        .w(px(22.0))
         .h(px(22.0))
-        .px(px(6.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded_full()
+        .rounded(px(5.0))
         .text_sm()
-        .text_color(if enabled { theme.text_secondary } else { theme.text_muted.opacity(0.5) })
+        .text_color(if enabled { theme.text_secondary } else { theme.text_muted.opacity(0.4) })
         .child(label);
     if enabled {
         b = b.cursor_pointer().hover(move |s| s.bg(hover_bg)).on_click(on_click);
@@ -509,7 +545,7 @@ fn hud_button(
     b.into_any_element()
 }
 
-/// A compact segmented toggle; the active segment gets a soft raised background.
+/// A compact segment; the active one gets a soft background.
 fn hud_segment(
     theme: &Theme,
     id: &'static str,
@@ -521,21 +557,18 @@ fn hud_segment(
     let mut seg = div()
         .id(id)
         .flex_none()
-        .h(px(20.0))
+        .h(px(22.0))
         .px(px(7.0))
         .flex()
         .items_center()
-        .rounded_full()
+        .rounded(px(5.0))
         .text_xs()
         .cursor_pointer()
         .on_click(on_click);
     if active {
-        seg = seg
-            .bg(theme.bg_active)
-            .text_color(theme.text_primary)
-            .font_weight(FontWeight::MEDIUM);
+        seg = seg.bg(theme.bg_active).text_color(theme.text_primary);
     } else {
-        seg = seg.text_color(theme.text_muted).hover(move |s| s.bg(hover_bg));
+        seg = seg.text_color(theme.text_secondary).hover(move |s| s.bg(hover_bg));
     }
     seg.child(label).into_any_element()
 }
@@ -549,18 +582,18 @@ fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: Actio
 
     let view_modes = [
         ("hud-view-scroll", "Scroll", ViewMode::Continuous),
-        ("hud-view-page", "Page", ViewMode::SinglePage),
+        ("hud-view-page", "Single", ViewMode::SinglePage),
         ("hud-view-2up", "2-Up", ViewMode::FacingTwoUp),
     ];
     let reading_modes = [
         ("hud-read-day", "Day", ReadingMode::Normal),
         ("hud-read-sepia", "Sepia", ReadingMode::Sepia),
-        ("hud-read-night", "Night", ReadingMode::NightInvert),
+        ("hud-read-night", "Dim", ReadingMode::NightInvert),
     ];
 
     div()
         .absolute()
-        .bottom(px(16.0))
+        .bottom(px(14.0))
         .left_0()
         .right_0()
         .flex()
@@ -572,39 +605,42 @@ fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: Actio
                 .flex_row()
                 .flex_none()
                 .items_center()
-                .gap(px(2.0))
+                .gap(px(1.0))
                 .h(px(HUD_HEIGHT_PX))
-                .px(px(5.0))
-                .rounded_full()
-                .bg(theme.bg_surface_elevated)
+                .px(px(3.0))
+                .rounded(px(8.0))
+                .bg(theme.bg_surface_elevated.opacity(0.96))
                 .border_1()
                 .border_color(theme.border)
-                .shadow_lg()
+                .shadow_sm()
+                // Pointer events on the HUD must not reach the page underneath.
+                .occlude()
                 // Page stepper
                 .child(hud_button(theme, "hud-prev", "‹", cur > 1, on_click_dispatch(d, UiAction::PrevPage)))
                 .child(
                     div()
                         .flex_none()
-                        .px(px(2.0))
+                        .min_w(px(44.0))
+                        .flex()
+                        .justify_center()
                         .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(format!("{cur} / {count}")),
                 )
                 .child(hud_button(theme, "hud-next", "›", cur < count, on_click_dispatch(d, UiAction::NextPage)))
                 .child(hud_divider(theme))
-                // Zoom stepper
+                // Zoom
                 .child(hud_button(theme, "hud-zoom-out", "−", tab.zoom > MIN_ZOOM, on_click_dispatch(d, UiAction::ZoomOut)))
                 .child(
                     div()
                         .id("hud-zoom-reset")
                         .flex_none()
                         .min_w(px(40.0))
-                        .h(px(20.0))
+                        .h(px(22.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
+                        .rounded(px(5.0))
                         .cursor_pointer()
                         .text_xs()
                         .text_color(theme.text_secondary)
@@ -613,7 +649,8 @@ fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: Actio
                         .child(format!("{}%", zoom_bucket(tab.zoom))),
                 )
                 .child(hud_button(theme, "hud-zoom-in", "+", tab.zoom < MAX_ZOOM, on_click_dispatch(d, UiAction::ZoomIn)))
-                .child(hud_segment(theme, "hud-fit", "Fit", false, on_click_dispatch(d, UiAction::ZoomFitWidth)))
+                .child(hud_segment(theme, "hud-fit-width", "Fit Width", state.fit_mode == FitMode::Width, on_click_dispatch(d, UiAction::ZoomFitWidth)))
+                .child(hud_segment(theme, "hud-fit-page", "Fit Page", state.fit_mode == FitMode::Page, on_click_dispatch(d, UiAction::ZoomFitPage)))
                 .child(hud_divider(theme))
                 // View mode
                 .children(view_modes.into_iter().map(|(id, label, mode)| {
@@ -623,21 +660,7 @@ fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: Actio
                 // Reading mode
                 .children(reading_modes.into_iter().map(|(id, label, mode)| {
                     hud_segment(theme, id, label, state.reading_mode == mode, on_click_dispatch(d, UiAction::SetReadingMode(mode)))
-                }))
-                .child(hud_divider(theme))
-                // Active tool
-                .child(
-                    div()
-                        .flex_none()
-                        .h(px(20.0))
-                        .px(px(8.0))
-                        .ml(px(2.0))
-                        .flex()
-                        .items_center()
-                        .text_xs()
-                        .text_color(theme.text_secondary)
-                        .child(format!("{} · {}", state.tool.label(), state.tool.shortcut())),
-                ),
+                })),
         )
         .into_any_element()
 }
@@ -822,7 +845,7 @@ mod tests {
 
     #[test]
     fn rotated_page_swaps_dimensions() {
-        let info = PageInfo { index: 0, width_pt: 612.0, height_pt: 792.0, rotation: 90 };
+        let info = PageInfo { index: 0, width_pt: 612.0, height_pt: 792.0, rotation: 90, origin_x: 0.0, origin_y: 0.0 };
         assert_eq!(display_page_size_pt(&info), (792.0, 612.0));
         let info = PageInfo { rotation: -180, ..info };
         assert_eq!(display_page_size_pt(&info), (612.0, 792.0));
