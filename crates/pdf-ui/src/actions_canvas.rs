@@ -7,12 +7,11 @@ use crate::canvas::{self, MAX_ZOOM, MIN_ZOOM, PAGE_GAP_PX, THUMB_WIDTH_PX, zoom_
 use crate::overlays::{self, PageGeom};
 use crate::state::{DocumentTab, DragPreview, FitMode, ToastKind, ToolMode, UiAction, ViewMode};
 use gpui::{
-    Context, MouseDownEvent, MouseMoveEvent, PinchEvent, Pixels, Point, RenderImage,
+    Context, MouseDownEvent, MouseMoveEvent, PinchEvent, Pixels, Point,
     ScrollEvent, Window, point, px,
 };
 use pdf_engine::{AnnotationInfo, AnnotationKind, FormFieldKind, PdfRect};
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Max simultaneous background page / thumbnail renders.
@@ -48,7 +47,19 @@ pub(crate) struct CanvasRuntime {
     settle_scheduled: bool,
     drag: Option<Drag>,
     last_fit_size: (f32, f32),
+    /// Scroll position of the dropdown option popup.
+    pub(crate) popup_scroll: gpui::ScrollHandle,
+    /// Space is physically held (temporary pan); `space_panned` records whether a drag happened.
+    space_down: bool,
+    space_panned: bool,
+    /// Jobs that failed for the current document version (not retried until it changes).
+    failed: HashSet<RenderJob>,
+    /// Canvas width the last render laid pages out for.
+    layout_w: f32,
 }
+
+const FF_COMBO_EDIT: u32 = 1 << 18;
+const FF_MULTI_SELECT: u32 = 1 << 21;
 
 fn rect_corners(a: (f32, f32), b: (f32, f32)) -> (f32, f32, f32, f32) {
     (a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
@@ -112,18 +123,6 @@ fn evict_page_cache(tab: &mut DocumentTab) {
     }
 }
 
-fn blank_image() -> Arc<RenderImage> {
-    canvas::rendered_page_to_render_image(pdf_engine::RenderedPage {
-        page_index: 0,
-        width: 1,
-        height: 1,
-        rgba: vec![255; 4],
-        scale: 1.0,
-        page_width_pt: 1.0,
-        page_height_pt: 1.0,
-    })
-}
-
 impl UnbindPdfApp {
     // -----------------------------------------------------------------------
     // Background rendering
@@ -156,8 +155,11 @@ impl UnbindPdfApp {
             if fresh {
                 continue;
             }
-            missing = true;
             let job = RenderJob::Page { tab: tab_id.clone(), page, bucket, ver };
+            if self.canvas_rt.failed.contains(&job) {
+                continue;
+            }
+            missing = true;
             if self.canvas_rt.inflight.contains(&job) || inflight_pages >= MAX_INFLIGHT_PAGES {
                 continue;
             }
@@ -186,8 +188,11 @@ impl UnbindPdfApp {
             if tab.thumb_cache.contains_key(&page) && tab.thumb_ver.get(&page).copied() == Some(ver) {
                 continue;
             }
-            missing = true;
             let job = RenderJob::Thumb { tab: tab_id.clone(), page, ver };
+            if self.canvas_rt.failed.contains(&job) {
+                continue;
+            }
+            missing = true;
             if self.canvas_rt.inflight.contains(&job) || inflight_thumbs >= MAX_INFLIGHT_THUMBS {
                 continue;
             }
@@ -221,10 +226,10 @@ impl UnbindPdfApp {
                     RenderJob::Thumb { page, .. } => doc.render_thumbnail(*page, scale as u32),
                 };
                 match rendered {
-                    Ok(r) => canvas::rendered_page_to_render_image(r),
+                    Ok(r) => Some(canvas::rendered_page_to_render_image(r)),
                     Err(e) => {
                         log::warn!("render failed: {e}");
-                        blank_image()
+                        None
                     }
                 }
             });
@@ -232,9 +237,20 @@ impl UnbindPdfApp {
                 let image = task.await;
                 let _ = this.update(cx, |app, cx| {
                     app.canvas_rt.inflight.remove(&job);
+                    // Failures are never cached as bitmaps: remember them (so we don't spin
+                    // retrying) and let the page show an error instead of a blank sheet.
+                    let Some(image) = image else {
+                        if let RenderJob::Page { tab, page, .. } = &job {
+                            app.state.render_failed.insert((tab.clone(), *page));
+                        }
+                        app.canvas_rt.failed.insert(job);
+                        cx.notify();
+                        return;
+                    };
                     match &job {
                         RenderJob::Page { tab, page, bucket, ver } => {
                             if let Some(t) = app.state.tabs.iter_mut().find(|t| &t.id == tab) {
+                                app.state.render_failed.remove(&(tab.clone(), *page));
                                 t.page_cache.insert((*page, *bucket), image);
                                 t.page_ver.insert((*page, *bucket), *ver);
                                 evict_page_cache(t);
@@ -257,6 +273,32 @@ impl UnbindPdfApp {
     // -----------------------------------------------------------------------
     // Zoom
     // -----------------------------------------------------------------------
+
+    /// The page stack centres rows using the measured canvas width, which only exists after
+    /// the first layout (and changes on resize / panel toggles): render again when it moved.
+    pub(crate) fn relayout_if_canvas_resized(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.current_tab().is_none() {
+            return;
+        }
+        // Pages are laid out for this width; compare with the measured one once the frame is out.
+        self.canvas_rt.layout_w = f32::from(self.canvas_scroll.bounds().size.width);
+        let this = cx.entity();
+        window.on_next_frame(move |_, cx| {
+            this.update(cx, |app, cx| {
+                let now = f32::from(app.canvas_scroll.bounds().size.width);
+                if (now - app.canvas_rt.layout_w).abs() > 0.5 {
+                    cx.notify();
+                }
+            });
+        });
+    }
+
+    /// Current canvas scroll offset (interaction tests).
+    #[doc(hidden)]
+    pub fn debug_scroll_offset(&self) -> (f32, f32) {
+        let o = self.canvas_scroll.offset();
+        (f32::from(o.x), f32::from(o.y))
+    }
 
     /// Measured canvas viewport (logical px); falls back to window-based estimates before first paint.
     pub(crate) fn measured_canvas_size(&self) -> (f32, f32) {
@@ -453,14 +495,159 @@ impl UnbindPdfApp {
         true
     }
 
+    /// Space pressed (no editor focused): arm the temporary hand. Returns `true` when consumed.
+    pub(crate) fn space_key_down(&mut self, is_held: bool, cx: &mut Context<Self>) -> bool {
+        if self.state.current_tab().is_none() {
+            return false;
+        }
+        if !is_held && !self.canvas_rt.space_down {
+            self.canvas_rt.space_down = true;
+            self.canvas_rt.space_panned = false;
+            self.state.space_pan = true;
+            cx.notify();
+        }
+        true
+    }
+
+    /// Space released: a tap without a drag pages down (up with Shift), like Acrobat.
+    pub(crate) fn space_key_up(&mut self, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.canvas_rt.space_down {
+            return;
+        }
+        let panned = self.canvas_rt.space_panned;
+        self.canvas_rt.space_down = false;
+        self.canvas_rt.space_panned = false;
+        self.state.space_pan = false;
+        if !panned && self.canvas_rt.drag.is_none() {
+            self.keyboard_scroll("space", shift, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Any other key cancels a pending Space tap (e.g. Space was a modifier for something else).
+    pub(crate) fn space_cancel(&mut self) {
+        self.canvas_rt.space_down = false;
+        self.canvas_rt.space_panned = false;
+        self.state.space_pan = false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Dropdown / list box popup
+    // -----------------------------------------------------------------------
+
+    pub(crate) fn open_choice_popup(&mut self, name: String, anchor: (f32, f32, f32, f32), cx: &mut Context<Self>) {
+        self.commit_pending_edits(cx);
+        self.state.text_focus = None;
+        let Some(tab) = self.state.current_tab_mut() else { return };
+        let Some(field) = tab.form_fields.iter().find(|f| f.name == name).cloned() else { return };
+        tab.selected_field_name = Some(name.clone());
+        let multi = field.kind == FormFieldKind::ListBox && field.flags & FF_MULTI_SELECT != 0;
+        let editable = field.kind == FormFieldKind::Dropdown && field.flags & FF_COMBO_EDIT != 0;
+        let value = field.value.clone().unwrap_or_default();
+        let selected: Vec<String> =
+            value.split('\n').filter(|s| !s.is_empty()).map(str::to_string).collect();
+        let highlight = field.options.iter().position(|o| selected.contains(o)).unwrap_or(0);
+        self.canvas_rt.popup_scroll.scroll_to_item(highlight);
+        self.state.choice_popup = Some(crate::state::ChoicePopup {
+            name,
+            anchor,
+            options: field.options,
+            selected,
+            highlight,
+            editable,
+            multi,
+            typed: if multi { String::new() } else { value },
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn choose_popup_option(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(p) = self.state.choice_popup.as_mut() else { return };
+        let Some(opt) = p.options.get(index).cloned() else { return };
+        let name = p.name.clone();
+        if p.multi {
+            if let Some(pos) = p.selected.iter().position(|s| *s == opt) {
+                p.selected.remove(pos);
+            } else {
+                p.selected.push(opt);
+            }
+            p.highlight = index;
+            // Keep document order for the stored value.
+            let order = p.options.clone();
+            p.selected.sort_by_key(|s| order.iter().position(|o| o == s));
+            let value = p.selected.join("\n");
+            self.update_form_field(name, value, cx);
+        } else {
+            self.state.choice_popup = None;
+            self.update_form_field(name, opt, cx);
+        }
+        cx.notify();
+    }
+
+    /// Keys while the popup is open; it owns the keyboard. Returns `true` when consumed.
+    pub(crate) fn popup_key(&mut self, key: &str, cmd: bool, typed: Option<String>, cx: &mut Context<Self>) -> bool {
+        let Some(p) = self.state.choice_popup.as_mut() else { return false };
+        if cmd {
+            return false;
+        }
+        let n = p.options.len();
+        match key {
+            "escape" | "tab" => self.state.choice_popup = None,
+            "up" | "down" if n > 0 => {
+                p.highlight = if key == "up" { p.highlight.saturating_sub(1) } else { (p.highlight + 1).min(n - 1) };
+                if p.editable {
+                    p.typed = p.options[p.highlight].clone();
+                }
+                self.canvas_rt.popup_scroll.scroll_to_item(p.highlight);
+            }
+            "enter" if p.editable && !p.multi => {
+                let (name, value) = (p.name.clone(), p.typed.clone());
+                self.state.choice_popup = None;
+                self.update_form_field(name, value, cx);
+            }
+            "enter" => {
+                let i = p.highlight;
+                self.choose_popup_option(i, cx);
+            }
+            "space" if p.multi => {
+                let i = p.highlight;
+                self.choose_popup_option(i, cx);
+            }
+            "backspace" if p.editable => {
+                p.typed.pop();
+            }
+            _ => {
+                if let (true, Some(c)) = (p.editable, typed) {
+                    p.typed.push_str(&c);
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
     // -----------------------------------------------------------------------
     // Mouse: pan & drag-to-draw
     // -----------------------------------------------------------------------
 
-    /// Mouse down on the canvas host (Hand tool pans anywhere).
+    /// Mouse down on the canvas host (Hand tool, or Space held, pans anywhere).
     pub(crate) fn canvas_mouse_down(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
-        if self.state.tool != ToolMode::Hand || self.canvas_rt.drag.is_some() {
+        let space = self.canvas_rt.space_down;
+        if !(self.state.tool == ToolMode::Hand || space) || self.canvas_rt.drag.is_some() {
+            // A press that no page element handled (canvas margin / gap between pages):
+            // commit any inline edit and clear the selection.
+            if matches!(self.state.tool, ToolMode::Select | ToolMode::FormEdit) {
+                self.commit_pending_edits(cx);
+                if let Some(t) = self.state.current_tab_mut() {
+                    t.selected_field_name = None;
+                    t.selected_annotation_id = None;
+                }
+                cx.notify();
+            }
             return;
+        }
+        if space {
+            self.canvas_rt.space_panned = true;
         }
         let off = self.canvas_scroll.offset();
         self.canvas_rt.drag = Some(Drag::Pan {

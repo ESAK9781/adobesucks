@@ -26,6 +26,17 @@ use pdf_engine::{
 use std::cell::Cell;
 use std::rc::Rc;
 
+thread_local! {
+    /// Window-space top-left of each painted page (for interaction tests).
+    static PAGE_ORIGINS: std::cell::RefCell<std::collections::HashMap<usize, (f32, f32)>> = Default::default();
+}
+
+/// Window-space top-left of `page` as of the last paint.
+#[doc(hidden)]
+pub fn last_page_origin(page: usize) -> Option<(f32, f32)> {
+    PAGE_ORIGINS.with(|m| m.borrow().get(&page).copied())
+}
+
 // ---------------------------------------------------------------------------
 // Coordinate conversion
 // ---------------------------------------------------------------------------
@@ -180,18 +191,6 @@ pub fn placement_hint(tool: ToolMode) -> Option<&'static str> {
         ToolMode::Ink => "Drag to draw",
         _ => return None,
     })
-}
-
-/// Next dropdown option after `current` (wrapping). `None` if there are no options.
-pub fn next_option(options: &[String], current: Option<&str>) -> Option<String> {
-    if options.is_empty() {
-        return None;
-    }
-    let idx = current
-        .and_then(|cur| options.iter().position(|o| o == cur))
-        .map(|i| (i + 1) % options.len())
-        .unwrap_or(0);
-    Some(options[idx].clone())
 }
 
 /// Build a new, well-sized annotation for `tool` anchored at `(pdf_x, pdf_y)`
@@ -414,7 +413,15 @@ pub fn render_page_overlays(
     {
         let cell = bounds_cell.clone();
         children.push(
-            canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
+            canvas(
+                move |bounds, _, _| {
+                    cell.set(Some(bounds));
+                    PAGE_ORIGINS.with(|m| {
+                        m.borrow_mut().insert(page_index, (f32::from(bounds.origin.x), f32::from(bounds.origin.y)));
+                    });
+                },
+                |_, _, _, _| {},
+            )
                 .absolute()
                 .size_full()
                 .into_any_element(),
@@ -453,7 +460,7 @@ pub fn render_page_overlays(
 
     // (c) Form field chrome
     for field in tab.form_fields.iter().filter(|f| f.page_index == page_index) {
-        children.push(render_field(state, tab, field, page_index, &geom, &theme, &dispatch));
+        children.push(render_field(state, tab, field, page_index, &geom, &theme, &dispatch, &bounds_cell));
     }
 
     // (d) Drag preview
@@ -765,6 +772,7 @@ fn render_annotation(
     layer.into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_field(
     state: &WorkspaceState,
     tab: &DocumentTab,
@@ -773,6 +781,7 @@ fn render_field(
     geom: &PageGeom,
     theme: &Theme,
     dispatch: &ActionDispatcher,
+    page_bounds: &Rc<Cell<Option<Bounds<Pixels>>>>,
 ) -> AnyElement {
     let r = geom.rect(field.rect);
     let tool = state.tool;
@@ -933,17 +942,20 @@ fn render_field(
                 .bg(if selected { tint } else { rest });
             if !field.is_readonly && interactive {
                 el = el.hover(move |s| s.bg(tint).border_color(hairline));
-                let options = field.options.clone();
-                let value = field.value.clone();
+                let page_bounds = page_bounds.clone();
                 el = el.cursor_pointer().on_mouse_down(
                     MouseButton::Left,
                     move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                         cx.stop_propagation();
+                        let Some(b) = page_bounds.get() else { return };
+                        let anchor = (
+                            f32::from(b.origin.x) + r.0,
+                            f32::from(b.origin.y) + r.1,
+                            r.2,
+                            r.3,
+                        );
                         d(UiAction::SelectAnnotation(None), window, cx);
-                        d(UiAction::SelectField(Some(name.clone())), window, cx);
-                        if let Some(next) = next_option(&options, value.as_deref()) {
-                            d(UiAction::UpdateFormField { name: name.clone(), value: next }, window, cx);
-                        }
+                        d(UiAction::OpenChoicePopup { name: name.clone(), anchor }, window, cx);
                     },
                 );
             }
@@ -968,6 +980,159 @@ fn render_field(
     }
 
     el.into_any_element()
+}
+
+// ---------------------------------------------------------------------------
+// Dropdown / list box option popup
+// ---------------------------------------------------------------------------
+
+const POPUP_ROW_H: f32 = 24.0;
+const POPUP_MAX_H: f32 = 220.0;
+const POPUP_MIN_W: f32 = 140.0;
+
+/// Window-level option popup for the open dropdown / list box: an occluding backdrop (click
+/// outside closes) plus the list anchored under the field (above it when there is no room).
+pub fn render_choice_popup(
+    state: &WorkspaceState,
+    dispatch: ActionDispatcher,
+    scroll: &gpui::ScrollHandle,
+    viewport: (f32, f32),
+) -> Option<AnyElement> {
+    let popup = state.choice_popup.as_ref()?;
+    let theme = state.theme;
+    let (ax, ay, aw, ah) = popup.anchor;
+    let rows = popup.options.len().max(1) as f32;
+    let input_h = if popup.editable { 30.0 } else { 0.0 };
+    let list_h = (rows * POPUP_ROW_H + 8.0).min(POPUP_MAX_H);
+    let total_h = list_h + input_h;
+    let width = aw.max(POPUP_MIN_W);
+    let below = viewport.1 - (ay + ah) >= total_h + 8.0 || ay < total_h + 8.0;
+    let top = if below { ay + ah + 2.0 } else { ay - total_h - 2.0 };
+    let left = ax.min((viewport.0 - width - 8.0).max(0.0));
+
+    let mut list = div()
+        .id("choice-popup-list")
+        .flex()
+        .flex_col()
+        .py(px(4.0))
+        .max_h(px(list_h))
+        .overflow_y_scroll()
+        .track_scroll(scroll);
+    if popup.options.is_empty() {
+        list = list.child(
+            div().h(px(POPUP_ROW_H)).px(px(10.0)).flex().items_center().text_color(theme.text_muted).child("No options"),
+        );
+    }
+    for (i, opt) in popup.options.iter().enumerate() {
+        let selected = popup.selected.iter().any(|s| s == opt);
+        let highlighted = i == popup.highlight;
+        let d = dispatch.clone();
+        let hover = theme.bg_hover;
+        list = list.child(
+            div()
+                .id(SharedString::from(format!("choice-opt-{i}")))
+                .flex_none()
+                .h(px(POPUP_ROW_H))
+                .mx(px(4.0))
+                .px(px(6.0))
+                .rounded(px(4.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .text_color(theme.text_primary)
+                .when(selected, |r| r.bg(theme.accent_soft))
+                .when(highlighted && !selected, |r| r.bg(theme.bg_active))
+                .hover(move |r| r.bg(hover))
+                .on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                    cx.stop_propagation();
+                    d(UiAction::ChoosePopupOption(i), window, cx);
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(12.0))
+                        .text_color(theme.accent)
+                        .child(if selected { "\u{2713}" } else { "" }),
+                )
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(opt.clone())),
+        );
+    }
+
+    let mut panel = div()
+        .id("choice-popup")
+        .absolute()
+        .left(px(left))
+        .top(px(top.max(4.0)))
+        .w(px(width))
+        .flex()
+        .flex_col()
+        .occlude()
+        .bg(theme.bg_surface_elevated)
+        .border_1()
+        .border_color(theme.border)
+        .rounded(px(6.0))
+        .shadow(vec![gpui::BoxShadow {
+            color: theme.shadow_overlay,
+            offset: point(px(0.0), px(6.0)),
+            blur_radius: px(18.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }])
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation());
+    if popup.editable {
+        let shown: SharedString = popup.typed.clone().into();
+        panel = panel.child(
+            div()
+                .flex_none()
+                .h(px(input_h))
+                .px(px(6.0))
+                .pt(px(6.0))
+                .child(
+                    div()
+                        .h_full()
+                        .px(px(6.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .rounded(px(4.0))
+                        .bg(theme.bg_app)
+                        .border_1()
+                        .border_color(theme.text_secondary)
+                        .text_size(px(12.5))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(div().child(shown))
+                        .child(div().w(px(1.0)).h(px(14.0)).bg(theme.text_primary)),
+                ),
+        );
+    }
+    panel = panel.child(list);
+
+    let d = dispatch.clone();
+    Some(
+        div()
+            .id("choice-popup-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, {
+                let d = d.clone();
+                move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                    cx.stop_propagation();
+                    d(UiAction::CloseChoicePopup, window, cx);
+                }
+            })
+            .on_mouse_down(MouseButton::Right, move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                d(UiAction::CloseChoicePopup, window, cx);
+            })
+            .child(panel)
+            .into_any_element(),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1160,16 +1325,6 @@ mod tests {
         assert_eq!(ink.ink_paths[0].len(), 3);
         assert!(ink.rect.x1 <= 10.0 && ink.rect.y2 >= 30.0);
         assert!(new_annotation_from_drag(ToolMode::Ink, 0, b, &pts[..1], b, [0.0; 3]).is_none());
-    }
-
-    #[test]
-    fn next_option_cycles() {
-        let opts: Vec<String> = ["A", "B", "C"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(next_option(&opts, Some("A")).as_deref(), Some("B"));
-        assert_eq!(next_option(&opts, Some("C")).as_deref(), Some("A"));
-        assert_eq!(next_option(&opts, None).as_deref(), Some("A"));
-        assert_eq!(next_option(&opts, Some("zzz")).as_deref(), Some("A"));
-        assert_eq!(next_option(&[], Some("A")), None);
     }
 
     #[test]

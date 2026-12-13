@@ -216,6 +216,18 @@ impl UnbindPdfApp {
         if this.state.tabs.len() > 1 {
             this.state.active_tab = 0;
         }
+        // Screenshot runs: background windows may only ever draw their first frames, so have the
+        // initial pages and thumbnails rasterized before then.
+        if this.launch_opts.screenshot_path.is_some() {
+            let sf = this.scale_factor;
+            if let Some(tab) = this.state.tabs.get_mut(this.state.active_tab) {
+                for _ in 0..64 {
+                    if !canvas::ensure_pages_rendered(tab, sf) {
+                        break;
+                    }
+                }
+            }
+        }
         this.prerender_active(cx);
         this.debug_modal_from_env(cx);
 
@@ -278,7 +290,7 @@ impl UnbindPdfApp {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(delay).await;
             // Make sure every visible page is rasterized and painted before capturing.
-            for _ in 0..60 {
+            for _ in 0..200 {
                 let pending = this
                     .update(cx, |this, cx| {
                         this.prerender_active(cx);
@@ -439,6 +451,9 @@ impl UnbindPdfApp {
     // `window` is threaded through for re-dispatch and future window-scoped actions.
     #[allow(clippy::only_used_in_recursion)]
     pub fn handle_action(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(action, UiAction::OpenChoicePopup { .. } | UiAction::ChoosePopupOption(_) | UiAction::HoverAnnotation(_)) {
+            self.state.choice_popup = None;
+        }
         log::debug!("action: {action:?}");
         if !matches!(action, UiAction::SetRibbonMenu(_)) {
             self.state.ribbon_menu_open = false;
@@ -844,6 +859,9 @@ impl UnbindPdfApp {
             UiAction::CanvasPress { page, win, page_origin } => self.canvas_press(page, win, page_origin, cx),
             UiAction::FollowLink { page_index, id } => self.follow_link(page_index, &id, cx),
             UiAction::HoverAnnotation(id) => self.state.hover_annotation_id = id,
+            UiAction::OpenChoicePopup { name, anchor } => self.open_choice_popup(name, anchor, cx),
+            UiAction::ChoosePopupOption(i) => self.choose_popup_option(i, cx),
+            UiAction::CloseChoicePopup => {}
             UiAction::CloseModal => {
                 self.state.active_modal = ModalKind::None;
                 self.state.text_focus = None;
@@ -880,6 +898,15 @@ impl UnbindPdfApp {
             ($this:expr, $a:expr) => {
                 $this.handle_action($a, window, cx)
             };
+        }
+
+        // The dropdown / list box popup owns the keyboard while open.
+        if self.popup_key(key, m.platform || m.control, typed.clone(), cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if key != "space" {
+            self.space_cancel();
         }
 
         // Focused text input captures typing (incl. ⌘V paste, ⌘A+⌫ via ⌘⌫ clear).
@@ -1080,8 +1107,14 @@ impl UnbindPdfApp {
             }
         }
 
-        // Arrow / Page / Space scrolling.
-        if matches!(key, "up" | "down" | "pageup" | "pagedown" | "space") && self.keyboard_scroll(key, m.shift, window, cx) {
+        // Space: hold = temporary hand pan, tap = page down (handled on key-up).
+        if key == "space" && self.space_key_down(event.is_held, cx) {
+            cx.stop_propagation();
+            return;
+        }
+
+        // Arrow / Page scrolling.
+        if matches!(key, "up" | "down" | "pageup" | "pagedown") && self.keyboard_scroll(key, m.shift, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1136,6 +1169,7 @@ impl Render for UnbindPdfApp {
 
         // Rasterize visible pages; keep going on subsequent frames if work remains.
         self.refit_on_resize();
+        self.relayout_if_canvas_resized(window, cx);
         self.prerender_active(cx);
 
         let dispatch = Self::dispatcher(cx);
@@ -1162,6 +1196,12 @@ impl Render for UnbindPdfApp {
                     this.canvas_pinch(ev);
                     cx.notify();
                 }))
+                .capture_any_mouse_down(cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                    if ev.button == gpui::MouseButton::Left && this.state.space_pan {
+                        this.canvas_mouse_down(ev, cx);
+                        cx.stop_propagation();
+                    }
+                }))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| this.canvas_mouse_down(ev, cx)),
@@ -1187,6 +1227,11 @@ impl Render for UnbindPdfApp {
             .key_context("UnbindPdf")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, window, cx| {
+                if ev.keystroke.key == "space" {
+                    this.space_key_up(ev.keystroke.modifiers.shift, window, cx);
+                }
+            }))
             // Keep the root focused so menu / key-binding actions always reach it.
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -1221,6 +1266,11 @@ impl Render for UnbindPdfApp {
             }
             ModalKind::None => {}
             _ => root = root.child(modals::render_active_modal(&self.state, dispatch.clone())),
+        }
+        if let Some(popup) =
+            overlays::render_choice_popup(&self.state, dispatch.clone(), &self.canvas_rt.popup_scroll, self.viewport)
+        {
+            root = root.child(popup);
         }
         root.child(modals::render_toasts(&self.state, dispatch))
     }

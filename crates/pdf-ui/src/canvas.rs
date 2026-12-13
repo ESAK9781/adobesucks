@@ -166,22 +166,8 @@ pub fn ensure_pages_rendered(tab: &mut DocumentTab, scale_factor: f32) -> bool {
                 tab.page_cache.insert((page, bucket), rendered_page_to_render_image(r));
                 tab.page_ver.insert((page, bucket), tab.doc_version);
             }
-            Err(e) => {
-                log::warn!("failed to render page {page}: {e}");
-                // Insert a blank so we don't retry every frame.
-                let (w, h) = display_page_size_pt(&tab.page_infos[page]);
-                let blank = RenderedPage {
-                    page_index: page,
-                    width: (w * render_scale).max(1.0) as u32,
-                    height: (h * render_scale).max(1.0) as u32,
-                    rgba: vec![255; ((w * render_scale).max(1.0) as usize) * ((h * render_scale).max(1.0) as usize) * 4],
-                    scale: render_scale,
-                    page_width_pt: w,
-                    page_height_pt: h,
-                };
-                tab.page_cache.insert((page, bucket), rendered_page_to_render_image(blank));
-                tab.page_ver.insert((page, bucket), tab.doc_version);
-            }
+            // Failures are never cached as blank bitmaps (they would look like a finished render).
+            Err(e) => log::warn!("failed to render page {page}: {e}"),
         }
         rendered += 1;
     }
@@ -333,6 +319,9 @@ fn render_document(
     // Pages are children of the scroll container itself (the scroll handle indexes them).
     // Each uses auto side margins: centered when narrower than the viewport, left-aligned
     // (and fully scrollable) when wider.
+    // Viewport width (0 before first layout): used to centre rows explicitly, because auto
+    // margins would also centre (and so clip on the left) rows wider than the viewport.
+    let avail_w = scroll.map(|h| f32::from(h.bounds().size.width)).unwrap_or(0.0);
     let mut stack = div()
         .id(SharedString::from(format!("canvas-scroll-{}", tab.id)))
         .size_full()
@@ -363,21 +352,24 @@ fn render_document(
         match tab.view_mode {
             ViewMode::Continuous => {
                 for page in 0..count {
-                    stack = stack.child(render_page(state, tab, page, dispatch.clone()));
+                    stack = stack.child(render_page(state, tab, page, dispatch.clone(), avail_w));
                 }
             }
             ViewMode::SinglePage => {
                 let page = tab.current_page.min(count - 1);
-                stack = stack.child(render_page(state, tab, page, dispatch.clone()));
+                stack = stack.child(render_page(state, tab, page, dispatch.clone(), avail_w));
             }
             ViewMode::FacingTwoUp => {
                 let mut page = 0;
                 while page < count {
-                    let mut row = div().flex().flex_none().flex_row().mx_auto().items_start().gap(px(PAGE_GAP_PX));
-                    row = row.child(render_page(state, tab, page, dispatch.clone()));
+                    let mut row_w = display_page_size_pt(&tab.page_infos[page]).0 * tab.zoom;
+                    let mut row = div().flex().flex_none().flex_row().items_start().gap(px(PAGE_GAP_PX));
+                    row = row.child(render_page(state, tab, page, dispatch.clone(), 0.0));
                     if page + 1 < count {
-                        row = row.child(render_page(state, tab, page + 1, dispatch.clone()));
+                        row_w += PAGE_GAP_PX + display_page_size_pt(&tab.page_infos[page + 1]).0 * tab.zoom;
+                        row = row.child(render_page(state, tab, page + 1, dispatch.clone(), 0.0));
                     }
+                    row = center_row(row, row_w, avail_w);
                     stack = stack.child(row);
                     page += 2;
                 }
@@ -393,6 +385,7 @@ fn render_document(
         .overflow_hidden()
         .bg(theme.bg_canvas)
         .child(stack)
+        .children(space_pan_layer(state))
         .children(reading_mode_frame(state.reading_mode))
         .child(render_status_pill(
             state,
@@ -401,6 +394,18 @@ fn render_document(
             scroll.map(|h| f32::from(h.bounds().size.width)).unwrap_or(0.0),
         ))
         .into_any_element()
+}
+
+/// While Space is held, a transparent layer over the pages shows the hand cursor (the root
+/// canvas host captures the press so page overlays never take it, and a drag always pans).
+fn space_pan_layer(state: &WorkspaceState) -> Option<AnyElement> {
+    state.space_pan.then(|| {
+        div()
+            .absolute()
+            .inset_0()
+            .cursor(if state.panning { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
+            .into_any_element()
+    })
 }
 
 /// Subtle full-viewport framing for dim mode (pages themselves are tinted per page).
@@ -428,11 +433,23 @@ fn page_tint(mode: ReadingMode) -> Option<Hsla> {
     }
 }
 
+/// Centre a row of `row_w` px in a viewport of `avail_w` px; rows wider than the viewport
+/// start at the left padding and scroll.
+fn center_row(row: gpui::Div, row_w: f32, avail_w: f32) -> gpui::Div {
+    if avail_w <= 0.0 {
+        return row.mx_auto();
+    }
+    let free = avail_w - 2.0 * CANVAS_PADDING_PX - row_w;
+    row.ml(px((free / 2.0).max(0.0)))
+}
+
+/// `avail_w == 0.0` means the page is laid out inside a row that centres itself.
 fn render_page(
     state: &WorkspaceState,
     tab: &DocumentTab,
     page: usize,
     dispatch: ActionDispatcher,
+    avail_w: f32,
 ) -> AnyElement {
     let theme = state.theme;
     let info = &tab.page_infos[page];
@@ -454,7 +471,11 @@ fn render_page(
             .justify_center()
             .text_color(rgba(0x8A8A92FF))
             .text_sm()
-            .child("Rendering…")
+            .child(if state.render_failed.contains(&(tab.id.clone(), page)) {
+                "Couldn't render this page"
+            } else {
+                "Rendering…"
+            })
             .into_any_element(),
     };
 
@@ -498,13 +519,10 @@ fn render_page(
             )),
     );
 
-    div()
-        .flex()
-        .flex_none()
-        .flex_col()
-        .mx_auto()
-        .items_center()
-        .gap(px(6.0))
+    // Explicit width: a stretched wrapper narrower than the sheet would centre it off-screen.
+    let wrapper = div().flex().flex_none().flex_col().items_center().w(px(display_w)).gap(px(6.0));
+    let wrapper = if avail_w > 0.0 { center_row(wrapper, display_w, avail_w) } else { wrapper };
+    wrapper
         .child(sheet)
         .child(
             div()
