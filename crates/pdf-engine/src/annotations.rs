@@ -156,6 +156,7 @@ pub fn extract_annotations(doc: &Document, page_index: Option<usize>) -> Vec<Ann
 fn build_annot_appearance(
     doc: &mut Document,
     annot: &AnnotationInfo,
+    quads: Option<&[[f32; 8]]>,
 ) -> Option<ObjectId> {
     let r = annot.rect;
     let w = r.width().max(1.0);
@@ -174,6 +175,11 @@ fn build_annot_appearance(
 
     let mut needs_font = false;
     let body = match annot.kind {
+        AnnotationKind::Highlight | AnnotationKind::Underline | AnnotationKind::StrikeOut
+            if quads.is_some_and(|q| !q.is_empty()) =>
+        {
+            markup_quads_body(&annot.kind, quads.unwrap_or(&[]), r, [cr, cg, cb])
+        }
         AnnotationKind::Highlight => {
             format!(
                 "q\n/GS0 gs\n{} {} {} rg\n0 0 {} {} re f\nQ\n",
@@ -385,9 +391,91 @@ fn build_annot_appearance(
     Some(doc.add_object(Object::Stream(Stream::new(form_dict, body.into_bytes()))))
 }
 
+/// Appearance-stream body for text markup drawn over `quads`, relative to `rect`'s origin.
+fn markup_quads_body(kind: &AnnotationKind, quads: &[[f32; 8]], rect: PdfRect, color: [f32; 3]) -> String {
+    let mut s = String::from("q\n/GS0 gs\n");
+    let (ox, oy) = (rect.x1, rect.y1);
+    let p = |x: f32, y: f32| format!("{} {}", fmt_num(x - ox), fmt_num(y - oy));
+    let [cr, cg, cb] = color;
+    match kind {
+        AnnotationKind::Highlight => {
+            s.push_str(&format!("{} {} {} rg\n", fmt_num(cr), fmt_num(cg), fmt_num(cb)));
+            for q in quads {
+                // TL, TR, BR, BL
+                s.push_str(&format!(
+                    "{} m {} l {} l {} l h f\n",
+                    p(q[0], q[1]),
+                    p(q[2], q[3]),
+                    p(q[6], q[7]),
+                    p(q[4], q[5])
+                ));
+            }
+        }
+        _ => {
+            s.push_str(&format!("{} {} {} RG 1 w\n", fmt_num(cr), fmt_num(cg), fmt_num(cb)));
+            for q in quads {
+                let (tl, tr, bl, br) = ((q[0], q[1]), (q[2], q[3]), (q[4], q[5]), (q[6], q[7]));
+                let (a, b) = if *kind == AnnotationKind::Underline {
+                    // Just above the bottom edge, along the cell's up direction.
+                    let (vx, vy) = (tl.0 - bl.0, tl.1 - bl.1);
+                    let l = vx.hypot(vy).max(1e-3);
+                    let off = (1.2_f32).min(l * 0.25) / l;
+                    ((bl.0 + vx * off, bl.1 + vy * off), (br.0 + vx * off, br.1 + vy * off))
+                } else {
+                    (((tl.0 + bl.0) / 2.0, (tl.1 + bl.1) / 2.0), ((tr.0 + br.0) / 2.0, (tr.1 + br.1) / 2.0))
+                };
+                s.push_str(&format!("{} m {} l S\n", p(a.0, a.1), p(b.0, b.1)));
+            }
+        }
+    }
+    s.push_str("Q\n");
+    s
+}
+
+fn annotation_quads_of(doc: &Document, oid: ObjectId) -> Vec<[f32; 8]> {
+    let Ok(dict) = doc.get_dictionary(oid) else { return Vec::new() };
+    let Some(arr) = dict_get_array(doc, dict, b"QuadPoints") else { return Vec::new() };
+    let v: Vec<f32> = arr.iter().filter_map(|o| num(doc, o)).collect();
+    v.chunks(8).filter(|c| c.len() == 8).map(|c| [c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]).collect()
+}
+
+/// `/QuadPoints` of the annotation with id `annot_id` (one `[TLx,TLy,TRx,TRy,BLx,BLy,BRx,BRy]` per quad).
+pub fn annotation_quads(doc: &Document, page_index: usize, annot_id: &str) -> Vec<[f32; 8]> {
+    let Ok(page_id) = page_id_at(doc, page_index) else { return Vec::new() };
+    for (i, entry) in page_annots(doc, page_id).iter().enumerate() {
+        let Object::Reference(oid) = entry else { continue };
+        let Some(d) = as_dict_any(resolve(doc, entry)) else { continue };
+        let id = dict_get_text(doc, d, b"NM").filter(|s| !s.is_empty()).unwrap_or_else(|| fallback_annot_id(entry, i));
+        if id == annot_id {
+            return annotation_quads_of(doc, *oid);
+        }
+    }
+    Vec::new()
+}
+
 /// Add an annotation to the specified page of the document.
 pub fn add_annotation(doc: &mut Document, annot: &AnnotationInfo) -> PdfResult<()> {
+    add_annotation_inner(doc, annot, None)
+}
+
+/// Add a Highlight / Underline / StrikeOut covering `quads` (`/QuadPoints` order: TL, TR, BL, BR
+/// per quad, typically one per text line). `/Rect` becomes the bounds of the quads and the
+/// appearance stream paints exactly the quads.
+pub fn add_markup_annotation(doc: &mut Document, annot: &AnnotationInfo, quads: &[[f32; 8]]) -> PdfResult<()> {
+    add_annotation_inner(doc, annot, Some(quads))
+}
+
+fn add_annotation_inner(doc: &mut Document, annot: &AnnotationInfo, quads: Option<&[[f32; 8]]>) -> PdfResult<()> {
     let page_id = page_id_at(doc, annot.page_index)?;
+    let quads = quads.filter(|q| !q.is_empty());
+    let mut annot = annot.clone();
+    if let Some(q) = quads {
+        let b = q.iter().map(crate::textsel::quad_bounds).reduce(|a, b| crate::text::union(&a, &b));
+        if let Some(b) = b {
+            annot.rect = b;
+        }
+    }
+    let annot = &annot;
     let r = annot.rect;
 
     let nm = if annot.id.is_empty() {
@@ -417,10 +505,16 @@ pub fn add_annotation(doc: &mut Document, annot: &AnnotationInfo) -> PdfResult<(
     match annot.kind {
         AnnotationKind::Highlight | AnnotationKind::Underline | AnnotationKind::StrikeOut => {
             // QuadPoints: top-left, top-right, bottom-left, bottom-right
-            dict.set(
-                "QuadPoints",
-                real_array(&[r.x1, r.y2, r.x2, r.y2, r.x1, r.y1, r.x2, r.y1]),
-            );
+            match quads {
+                Some(qs) => {
+                    let flat: Vec<f32> = qs.iter().flatten().copied().collect();
+                    dict.set("QuadPoints", real_array(&flat));
+                }
+                None => dict.set(
+                    "QuadPoints",
+                    real_array(&[r.x1, r.y2, r.x2, r.y2, r.x1, r.y1, r.x2, r.y1]),
+                ),
+            }
         }
         AnnotationKind::Ink => {
             let paths: Vec<Object> = annot
@@ -449,7 +543,7 @@ pub fn add_annotation(doc: &mut Document, annot: &AnnotationInfo) -> PdfResult<(
         _ => {}
     }
 
-    if let Some(ap_id) = build_annot_appearance(doc, annot) {
+    if let Some(ap_id) = build_annot_appearance(doc, annot, quads) {
         let mut ap = Dictionary::new();
         ap.set("N", Object::Reference(ap_id));
         dict.set("AP", Object::Dictionary(ap));
@@ -526,7 +620,7 @@ pub fn set_annotation_contents(
     let Some(obj_id) = target else { return Ok(false) };
     let mut updated = info;
     updated.contents = Some(contents.to_string());
-    let new_ap = if updated.kind == AnnotationKind::FreeText { build_annot_appearance(doc, &updated) } else { None };
+    let new_ap = if updated.kind == AnnotationKind::FreeText { build_annot_appearance(doc, &updated, None) } else { None };
     let dict = doc.get_dictionary_mut(obj_id)?;
     dict.set("Contents", literal(contents));
     dict.set("M", literal(&pdf_date_now()));
@@ -823,10 +917,11 @@ pub fn update_annotation_style(
     let color = color.map(|c| c.clamp(0.0, 1.0));
     let opacity = opacity.clamp(0.0, 1.0);
     let info = extract_annotations(doc, Some(page_index)).into_iter().find(|a| a.id == annot_id);
+    let quads = annotation_quads_of(doc, oid);
     let new_ap = info.and_then(|mut info| {
         info.color = color;
         info.opacity = opacity;
-        build_annot_appearance(doc, &info)
+        build_annot_appearance(doc, &info, Some(&quads))
     });
 
     let dict = doc.get_dictionary_mut(oid)?;

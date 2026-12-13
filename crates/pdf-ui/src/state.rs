@@ -99,6 +99,10 @@ pub struct DragPreview {
     pub rect: (f32, f32, f32, f32),
     /// Freehand points (ink tool).
     pub ink: Vec<(f32, f32)>,
+    /// Text-markup tools: selected text spans as display-pixel polygons (TL, TR, BR, BL).
+    pub text_quads: Vec<[(f32, f32); 4]>,
+    /// The press started off-text (area selection): also outline the dragged box.
+    pub area: bool,
 }
 
 /// Left sidebar active tab.
@@ -589,10 +593,13 @@ pub enum UiAction {
     /// Commit any pending inline edit (form field or annotation text).
     CommitEdits,
     /// Mouse pressed on a page with a drawing tool: window position and page top-left (window px).
-    CanvasPress { page: usize, win: (f32, f32), page_origin: (f32, f32) },
+    CanvasPress { page: usize, win: (f32, f32), page_origin: (f32, f32), clicks: usize },
     /// Follow a link annotation.
     FollowLink { page_index: usize, id: String },
     HoverAnnotation(Option<String>),
+    // ---- Text selection (markup tools) ----
+    /// Pointer moved over a page with a text-markup tool (I-beam over text).
+    TextHover { page: usize, win: (f32, f32), page_origin: (f32, f32) },
     // ---- Canvas popups ----
     /// Open the option popup of a dropdown / list box; `anchor` is the field's window rect (x, y, w, h).
     OpenChoicePopup { name: String, anchor: (f32, f32, f32, f32) },
@@ -686,6 +693,8 @@ pub struct WorkspaceState {
     // ---- Canvas area -------------------------------------------------------
     pub fit_mode: FitMode,
     pub drag_preview: Option<DragPreview>,
+    /// Text-markup tool: the pointer is over selectable text (I-beam cursor).
+    pub text_hover: bool,
     pub hover_annotation_id: Option<String>,
     /// A pan drag is in progress (grabbing cursor).
     pub panning: bool,
@@ -727,7 +736,7 @@ impl Default for WorkspaceState {
             toasts: Vec::new(),
             next_toast_id: 1,
             recent_files: Vec::new(),
-            active_color: [1.0, 0.88, 0.25], // warm highlight yellow
+            active_color: [1.0, 0.92, 0.0], // Acrobat-style highlight yellow
             text_focus: None,
             sidebar_width: 220.0,
             inspector_width: 248.0,
@@ -738,6 +747,7 @@ impl Default for WorkspaceState {
             ribbon_menu_open: false,
             fit_mode: FitMode::None,
             drag_preview: None,
+            text_hover: false,
             hover_annotation_id: None,
             panning: false,
             space_pan: false,

@@ -1,5 +1,6 @@
 pub mod annotations;
 pub mod fixtures;
+pub(crate) mod fontmetrics;
 pub mod forms;
 pub mod nuke;
 pub mod pages;
@@ -7,6 +8,7 @@ pub mod portfolio;
 pub mod render;
 pub mod security;
 pub mod text;
+pub mod textsel;
 pub mod types;
 pub mod xfa;
 

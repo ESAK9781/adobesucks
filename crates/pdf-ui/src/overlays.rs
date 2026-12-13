@@ -117,6 +117,10 @@ pub fn clamp_rect_to(rect: PdfRect, bounds: PdfRect) -> PdfRect {
     PdfRect::new(x1, y1, x1 + w, y1 + h)
 }
 
+/// Highlight opacity. The appearance stream uses `/BM /Multiply` at this alpha, which on a
+/// white page is identical to the plain alpha blend used for the live preview.
+pub const HIGHLIGHT_OPACITY: f32 = 0.5;
+
 /// Default visible signature size in points.
 pub const DEFAULT_SIG_W_PT: f32 = 180.0;
 pub const DEFAULT_SIG_H_PT: f32 = 54.0;
@@ -226,7 +230,7 @@ pub fn new_annotation_in_bounds(
 ) -> Option<AnnotationInfo> {
     let (kind, w, h, opacity, contents, centered): (AnnotationKind, f32, f32, f32, Option<&str>, bool) =
         match tool {
-            ToolMode::Highlight => (AnnotationKind::Highlight, 160.0, 14.0, 0.4, None, false),
+            ToolMode::Highlight => (AnnotationKind::Highlight, 160.0, 14.0, HIGHLIGHT_OPACITY, None, false),
             ToolMode::Underline => (AnnotationKind::Underline, 160.0, 14.0, 1.0, None, false),
             ToolMode::StrikeOut => (AnnotationKind::StrikeOut, 160.0, 14.0, 1.0, None, false),
             ToolMode::TextBox => (AnnotationKind::FreeText, 180.0, 40.0, 1.0, Some(""), false),
@@ -285,7 +289,7 @@ pub fn new_annotation_from_drag(
 ) -> Option<AnnotationInfo> {
     let rect = clamp_rect_to(rect, bounds);
     let (kind, opacity, contents) = match tool {
-        ToolMode::Highlight => (AnnotationKind::Highlight, 0.4, None),
+        ToolMode::Highlight => (AnnotationKind::Highlight, HIGHLIGHT_OPACITY, None),
         ToolMode::Underline => (AnnotationKind::Underline, 1.0, None),
         ToolMode::StrikeOut => (AnnotationKind::StrikeOut, 1.0, None),
         ToolMode::TextBox => (AnnotationKind::FreeText, 1.0, Some(String::new())),
@@ -342,6 +346,13 @@ impl PageGeom {
         let s = self.scale();
         let (l, t, w, h) = self.info.pdf_rect_to_display(r);
         (l * s, t * s, w * s, h * s)
+    }
+
+    /// PDF point -> display pixels relative to the page top-left.
+    pub fn point(&self, x: f32, y: f32) -> (f32, f32) {
+        let s = self.scale();
+        let (dx, dy) = self.info.pdf_to_display(x, y);
+        (dx * s, dy * s)
     }
 
     /// Display pixel position (relative to the page top-left) -> PDF user space, clamped to the crop box.
@@ -465,7 +476,7 @@ pub fn render_page_overlays(
 
     // (d) Drag preview
     if let Some(p) = state.drag_preview.as_ref().filter(|p| p.page == page_index) {
-        children.push(render_drag_preview(p, state.active_color, &theme));
+        children.push(render_drag_preview(p, state.active_color, &theme, geom.scale()));
     }
 
     // (e) Placement hint, once (on the current page only).
@@ -502,7 +513,27 @@ pub fn render_page_overlays(
     if tool == ToolMode::Hand {
         root = root.cursor(gpui::CursorStyle::OpenHand);
     } else if placing {
-        root = root.cursor_crosshair();
+        let markup = crate::actions_text::is_markup_tool(tool);
+        root = if markup && state.text_hover { root.cursor(gpui::CursorStyle::IBeam) } else { root.cursor_crosshair() };
+        if markup {
+            let d = dispatch.clone();
+            let cell = bounds_cell.clone();
+            root = root.on_mouse_move(move |ev: &gpui::MouseMoveEvent, window: &mut Window, cx: &mut App| {
+                if ev.pressed_button.is_some() {
+                    return;
+                }
+                let Some(bounds) = cell.get() else { return };
+                d(
+                    UiAction::TextHover {
+                        page: page_index,
+                        win: (f32::from(ev.position.x), f32::from(ev.position.y)),
+                        page_origin: (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        }
         let dispatch = dispatch.clone();
         let g = geom.clone();
         root = root.on_mouse_down(
@@ -531,6 +562,7 @@ pub fn render_page_overlays(
                             page: page_index,
                             win: (f32::from(ev.position.x), f32::from(ev.position.y)),
                             page_origin: (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
+                            clicks: ev.click_count,
                         },
                         window,
                         cx,
@@ -554,7 +586,14 @@ pub fn render_page_overlays(
     root.into_any_element()
 }
 
-fn render_drag_preview(p: &DragPreview, color: [f32; 3], theme: &Theme) -> AnyElement {
+fn render_drag_preview(p: &DragPreview, color: [f32; 3], theme: &Theme, scale: f32) -> AnyElement {
+    if !p.text_quads.is_empty() {
+        return render_text_preview(p, color, theme, scale);
+    }
+    if crate::actions_text::is_markup_tool(p.tool) && !p.area {
+        // Text selection with nothing selected yet.
+        return div().into_any_element();
+    }
     if p.tool == ToolMode::Ink {
         let pts = p.ink.clone();
         let stroke = hsla(color, 0.9);
@@ -580,12 +619,74 @@ fn render_drag_preview(p: &DragPreview, color: [f32; 3], theme: &Theme) -> AnyEl
     }
     let el = placed(p.rect);
     match p.tool {
-        ToolMode::Highlight => el.bg(hsla(color, 0.4)),
+        ToolMode::Highlight => el.bg(hsla(color, HIGHLIGHT_OPACITY)),
         ToolMode::Underline => el.border_b_2().border_color(hsla(color, 0.9)),
         ToolMode::StrikeOut => el.flex().items_center().child(div().w_full().h(px(2.0)).bg(hsla(color, 0.9))),
         ToolMode::Redact => el.bg(rgba(0x00000066)).border_1().border_color(theme.danger),
         _ => el.border_1().border_color(theme.accent).bg(theme.accent_soft),
     }
+    .into_any_element()
+}
+
+/// Live selection preview: the exact selected glyph spans (one polygon per line), styled like
+/// the annotation that will be created.
+fn render_text_preview(p: &DragPreview, color: [f32; 3], theme: &Theme, scale: f32) -> AnyElement {
+    let polys = p.text_quads.clone();
+    let tool = p.tool;
+    let fill = hsla(color, HIGHLIGHT_OPACITY);
+    let stroke = hsla(color, 0.9);
+    let outline = p.area.then_some((p.rect, theme.accent));
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let at = |q: (f32, f32)| point(bounds.origin.x + px(q.0), bounds.origin.y + px(q.1));
+            for q in &polys {
+                // q: TL, TR, BR, BL
+                match tool {
+                    ToolMode::Highlight => {
+                        let mut b = PathBuilder::fill();
+                        b.move_to(at(q[0]));
+                        b.line_to(at(q[1]));
+                        b.line_to(at(q[2]));
+                        b.line_to(at(q[3]));
+                        b.close();
+                        if let Ok(path) = b.build() {
+                            window.paint_path(path, fill);
+                        }
+                    }
+                    _ => {
+                        let (a, z) = if tool == ToolMode::Underline {
+                            let (vx, vy) = (q[0].0 - q[3].0, q[0].1 - q[3].1);
+                            let l = vx.hypot(vy).max(1e-3);
+                            let off = (1.2 * scale).min(l * 0.25) / l;
+                            ((q[3].0 + vx * off, q[3].1 + vy * off), (q[2].0 + vx * off, q[2].1 + vy * off))
+                        } else {
+                            (((q[0].0 + q[3].0) / 2.0, (q[0].1 + q[3].1) / 2.0), ((q[1].0 + q[2].0) / 2.0, (q[1].1 + q[2].1) / 2.0))
+                        };
+                        let mut b = PathBuilder::stroke(px((1.0 * scale).max(1.0)));
+                        b.move_to(at(a));
+                        b.line_to(at(z));
+                        if let Ok(path) = b.build() {
+                            window.paint_path(path, stroke);
+                        }
+                    }
+                }
+            }
+            if let Some((r, c)) = outline {
+                let mut b = PathBuilder::stroke(px(1.0));
+                b.move_to(at((r.0, r.1)));
+                b.line_to(at((r.0 + r.2, r.1)));
+                b.line_to(at((r.0 + r.2, r.1 + r.3)));
+                b.line_to(at((r.0, r.1 + r.3)));
+                b.close();
+                if let Ok(path) = b.build() {
+                    window.paint_path(path, c);
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
     .into_any_element()
 }
 

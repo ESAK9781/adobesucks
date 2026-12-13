@@ -4,13 +4,14 @@
 
 use crate::UnbindPdfApp;
 use crate::canvas::{self, MAX_ZOOM, MIN_ZOOM, PAGE_GAP_PX, THUMB_WIDTH_PX, zoom_bucket};
+use crate::actions_text::{self, TextSel};
 use crate::overlays::{self, PageGeom};
 use crate::state::{DocumentTab, DragPreview, FitMode, ToastKind, ToolMode, UiAction, ViewMode};
 use gpui::{
     Context, MouseDownEvent, MouseMoveEvent, PinchEvent, Pixels, Point,
     ScrollEvent, Window, point, px,
 };
-use pdf_engine::{AnnotationInfo, AnnotationKind, FormFieldKind, PdfRect};
+use pdf_engine::{AnnotationInfo, AnnotationKind, FormFieldKind};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -36,7 +37,17 @@ pub(crate) enum RenderJob {
 
 enum Drag {
     Pan { start_mouse: (f32, f32), start_offset: (f32, f32) },
-    Draw { page: usize, tool: ToolMode, geom: PageGeom, origin: (f32, f32), start: (f32, f32), cur: (f32, f32), pts: Vec<(f32, f32)> },
+    Draw {
+        page: usize,
+        tool: ToolMode,
+        geom: PageGeom,
+        origin: (f32, f32),
+        start: (f32, f32),
+        cur: (f32, f32),
+        pts: Vec<(f32, f32)>,
+        /// Text-markup tools: the active text selection (press landed on text).
+        text: Option<TextSel>,
+    },
 }
 
 /// Runtime (non-document) state owned by the canvas.
@@ -56,6 +67,14 @@ pub(crate) struct CanvasRuntime {
     failed: HashSet<RenderJob>,
     /// Canvas width the last render laid pages out for.
     layout_w: f32,
+    /// Glyph layouts for text selection, keyed by (tab id, page) with the document version.
+    pub(crate) text_cache: std::collections::HashMap<(String, usize), (u64, std::rc::Rc<pdf_engine::textsel::PageText>)>,
+}
+
+impl CanvasRuntime {
+    pub(crate) fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
 }
 
 const FF_COMBO_EDIT: u32 = 1 << 18;
@@ -63,37 +82,6 @@ const FF_MULTI_SELECT: u32 = 1 << 21;
 
 fn rect_corners(a: (f32, f32), b: (f32, f32)) -> (f32, f32, f32, f32) {
     (a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs())
-}
-
-/// Word boxes that intersect `drag`, merged into one rectangle per text line.
-pub(crate) fn snap_words(words: &[PdfRect], drag: PdfRect) -> Vec<PdfRect> {
-    let mut hit: Vec<PdfRect> = words
-        .iter()
-        .copied()
-        .filter(|w| {
-            let ox = w.x2.min(drag.x2) - w.x1.max(drag.x1);
-            let oy = w.y2.min(drag.y2) - w.y1.max(drag.y1);
-            ox > 0.0 && oy >= 0.4 * w.height().min(drag.height()).max(0.1)
-        })
-        .collect();
-    hit.sort_by(|a, b| {
-        let (ya, yb) = ((a.y1 + a.y2) / 2.0, (b.y1 + b.y2) / 2.0);
-        yb.partial_cmp(&ya).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let mut lines: Vec<PdfRect> = Vec::new();
-    for w in hit {
-        let cy = (w.y1 + w.y2) / 2.0;
-        match lines.iter_mut().find(|l| {
-            let lcy = (l.y1 + l.y2) / 2.0;
-            (lcy - cy).abs() < 0.5 * l.height().min(w.height()).max(0.1)
-        }) {
-            Some(l) => {
-                *l = PdfRect::new(l.x1.min(w.x1), l.y1.min(w.y1), l.x2.max(w.x2), l.y2.max(w.y2));
-            }
-            None => lines.push(w),
-        }
-    }
-    lines
 }
 
 /// Keep the nearest stale bitmap per page while a fresh one is pending; drop the rest.
@@ -659,7 +647,7 @@ impl UnbindPdfApp {
     }
 
     /// Begin a drawing gesture on `page` (dispatched by the page overlay).
-    pub(crate) fn canvas_press(&mut self, page: usize, win: (f32, f32), origin: (f32, f32), cx: &mut Context<Self>) {
+    pub(crate) fn canvas_press(&mut self, page: usize, win: (f32, f32), origin: (f32, f32), clicks: usize, cx: &mut Context<Self>) {
         self.commit_pending_edits(cx);
         let tool = self.state.tool;
         let Some(tab) = self.state.current_tab() else { return };
@@ -667,8 +655,25 @@ impl UnbindPdfApp {
         let (w, h) = info.display_size();
         let geom = PageGeom { info, disp_w: w * tab.zoom, disp_h: h * tab.zoom };
         let start = (win.0 - origin.0, win.1 - origin.1);
-        self.state.drag_preview = Some(DragPreview { page, tool, rect: (start.0, start.1, 0.0, 0.0), ink: vec![start] });
-        self.canvas_rt.drag = Some(Drag::Draw { page, tool, geom, origin, start, cur: start, pts: vec![start] });
+        let mut text = None;
+        if actions_text::is_markup_tool(tool)
+            && let Some(pt) = self.page_text(page)
+        {
+            text = TextSel::begin(pt, geom.to_pdf(start.0, start.1), clicks);
+        }
+        let mut preview = DragPreview {
+            page,
+            tool,
+            rect: (start.0, start.1, 0.0, 0.0),
+            ink: vec![start],
+            text_quads: Vec::new(),
+            area: false,
+        };
+        if let Some(ts) = &text {
+            preview.text_quads = actions_text::display_polys(&geom, &ts.quads());
+        }
+        self.state.drag_preview = Some(preview);
+        self.canvas_rt.drag = Some(Drag::Draw { page, tool, geom, origin, start, cur: start, pts: vec![start], text });
         cx.notify();
     }
 
@@ -688,18 +693,34 @@ impl UnbindPdfApp {
                 self.canvas_scroll.set_offset(point(px(x), px(y)));
                 self.sync_page_from_scroll();
             }
-            Drag::Draw { tool, geom, origin, start, cur, pts, page } => {
+            Drag::Draw { tool, geom, origin, start, cur, pts, page, text } => {
                 let clamp = |v: f32, hi: f32| v.clamp(0.0, hi);
                 *cur = (clamp(mx - origin.0, geom.disp_w), clamp(my - origin.1, geom.disp_h));
                 if *tool == ToolMode::Ink && pts.last().is_none_or(|l| (l.0 - cur.0).hypot(l.1 - cur.1) >= 1.5) {
                     pts.push(*cur);
                 }
-                self.state.drag_preview = Some(DragPreview {
-                    page: *page,
-                    tool: *tool,
-                    rect: rect_corners(*start, *cur),
-                    ink: pts.clone(),
-                });
+                let rect = rect_corners(*start, *cur);
+                let (page, tool, geom, start_px, cur_px) = (*page, *tool, geom.clone(), *start, *cur);
+                let ink = if tool == ToolMode::Ink { pts.clone() } else { Vec::new() };
+                let mut quads: Vec<[f32; 8]> = Vec::new();
+                let mut area = false;
+                let has_text = text.is_some();
+                if let Some(ts) = text.as_mut() {
+                    ts.update(geom.to_pdf(cur_px.0, cur_px.1));
+                    quads = ts.quads();
+                }
+                if !has_text && actions_text::is_markup_tool(tool) {
+                    area = true;
+                    if (cur_px.0 - start_px.0).hypot(cur_px.1 - start_px.1) >= CLICK_SLOP_PX
+                        && let Some(pt) = self.page_text(page)
+                    {
+                        let r = geom.rect_to_pdf(rect.0, rect.1, rect.2, rect.3);
+                        quads = pt.indexed_quads(&pt.chars_in_rect(r));
+                    }
+                }
+                let mut preview = self.text_preview(page, tool, &geom, &quads, rect, area);
+                preview.ink = ink;
+                self.state.drag_preview = Some(preview);
             }
         }
         cx.notify();
@@ -719,8 +740,8 @@ impl UnbindPdfApp {
         self.state.panning = false;
         let Some(drag) = self.canvas_rt.drag.take() else { return };
         self.state.drag_preview = None;
-        if let Drag::Draw { page, tool, geom, start, cur, pts, .. } = drag {
-            self.finish_draw(page, tool, geom, start, cur, pts, cx);
+        if let Drag::Draw { page, tool, geom, start, cur, pts, text, .. } = drag {
+            self.finish_draw(page, tool, geom, start, cur, pts, text, cx);
         }
         cx.notify();
     }
@@ -734,6 +755,7 @@ impl UnbindPdfApp {
         start: (f32, f32),
         cur: (f32, f32),
         pts: Vec<(f32, f32)>,
+        text: Option<TextSel>,
         cx: &mut Context<Self>,
     ) {
         let color = self.state.active_color;
@@ -752,28 +774,24 @@ impl UnbindPdfApp {
                 annots.extend(overlays::new_annotation_from_drag(tool, page, drag_rect, &pdf_pts, bounds, color));
             }
             ToolMode::Highlight | ToolMode::Underline | ToolMode::StrikeOut => {
-                let words = self
-                    .state
-                    .current_tab()
-                    .map(|t| pdf_engine::text::page_word_rects(&t.doc.doc, page))
-                    .unwrap_or_default();
-                let probe = if moved {
-                    drag_rect
-                } else {
-                    PdfRect::new(cx0 - 0.5, cy0 - 0.5, cx0 + 0.5, cy0 + 0.5)
+                let quads = match &text {
+                    Some(ts) => ts.quads(),
+                    None if moved => self
+                        .page_text(page)
+                        .map(|pt| pt.indexed_quads(&pt.chars_in_rect(drag_rect)))
+                        .unwrap_or_default(),
+                    None => Vec::new(),
                 };
-                let lines = snap_words(&words, probe);
-                if !lines.is_empty() {
-                    annots.extend(
-                        lines
-                            .into_iter()
-                            .filter_map(|r| overlays::new_annotation_from_drag(tool, page, r, &[], bounds, color)),
-                    );
+                if !quads.is_empty() {
+                    self.add_markup(tool, page, quads, cx);
+                    return;
+                } else if text.is_some() {
+                    // A plain click on text selects nothing.
                 } else if moved {
+                    // Scanned / image page: no text under the box, keep the plain rectangle.
                     annots.extend(overlays::new_annotation_from_drag(tool, page, drag_rect, &[], bounds, color));
-                } else {
-                    annots.extend(click_default(tool));
                 }
+                // A bare click without text under it creates nothing (as in Acrobat).
             }
             ToolMode::TextBox | ToolMode::Rectangle | ToolMode::Redact => {
                 if moved {
@@ -1071,31 +1089,6 @@ impl UnbindPdfApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn r(x1: f32, y1: f32, x2: f32, y2: f32) -> PdfRect {
-        PdfRect::new(x1, y1, x2, y2)
-    }
-
-    #[test]
-    fn snaps_to_words_per_line() {
-        let words = vec![
-            r(10.0, 700.0, 40.0, 712.0),
-            r(45.0, 700.0, 80.0, 712.0),
-            r(85.0, 700.0, 120.0, 712.0),
-            r(10.0, 686.0, 50.0, 698.0),
-            r(10.0, 400.0, 50.0, 412.0),
-        ];
-        // Drag across the first two words of line 1 and the first word of line 2.
-        let lines = snap_words(&words, r(30.0, 690.0, 70.0, 710.0));
-        assert_eq!(lines.len(), 2);
-        assert_eq!((lines[0].x1, lines[0].x2), (10.0, 80.0));
-        assert_eq!((lines[1].x1, lines[1].x2), (10.0, 50.0));
-        // A click inside one word picks just that word.
-        let one = snap_words(&words, r(60.0, 705.5, 61.0, 706.5));
-        assert_eq!(one, vec![words[1]]);
-        // Empty space picks nothing.
-        assert!(snap_words(&words, r(200.0, 100.0, 300.0, 120.0)).is_empty());
-    }
 
     #[test]
     fn rect_corners_normalizes() {

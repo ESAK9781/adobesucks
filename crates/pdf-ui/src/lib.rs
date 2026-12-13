@@ -1,6 +1,7 @@
 mod actions_panels;
 pub mod actions_global;
 mod actions_canvas;
+mod actions_text;
 pub mod brand;
 pub mod dialogs;
 pub mod canvas;
@@ -453,6 +454,11 @@ impl UnbindPdfApp {
     // `window` is threaded through for re-dispatch and future window-scoped actions.
     #[allow(clippy::only_used_in_recursion)]
     pub fn handle_action(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
+        if let UiAction::TextHover { page, win, page_origin } = action {
+            // High-frequency: only re-render when the I-beam state flips.
+            self.text_hover(page, win, page_origin, cx);
+            return;
+        }
         if !matches!(action, UiAction::OpenChoicePopup { .. } | UiAction::ChoosePopupOption(_) | UiAction::HoverAnnotation(_)) {
             self.state.choice_popup = None;
         }
@@ -858,7 +864,8 @@ impl UnbindPdfApp {
             }
             UiAction::BeginAnnotationEdit(id) => self.begin_annotation_edit(id, cx),
             UiAction::CommitEdits => {}
-            UiAction::CanvasPress { page, win, page_origin } => self.canvas_press(page, win, page_origin, cx),
+            UiAction::CanvasPress { page, win, page_origin, clicks } => self.canvas_press(page, win, page_origin, clicks, cx),
+            UiAction::TextHover { .. } => {}
             UiAction::FollowLink { page_index, id } => self.follow_link(page_index, &id, cx),
             UiAction::HoverAnnotation(id) => self.state.hover_annotation_id = id,
             UiAction::OpenChoicePopup { name, anchor } => self.open_choice_popup(name, anchor, cx),
