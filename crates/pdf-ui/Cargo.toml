@@ -26,3 +26,7 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSR
 objc2-core-graphics = { version = "0.3", features = ["CGWindow", "CGImage", "CGGeometry", "CGDataProvider"] }
 objc2-core-foundation = { version = "0.3", features = ["CFCGTypes", "CFData"] }
 objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSGeometry"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3"

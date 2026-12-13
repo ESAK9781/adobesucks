@@ -134,8 +134,11 @@ pub fn push_button(
     on_press: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let fg = if danger { theme.danger } else { theme.text_primary };
+    let id: ElementId = id.into();
+    let sel = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || sel)
         .h(px(24.0))
         .px(px(10.0))
         .rounded(px(5.0))
@@ -160,8 +163,11 @@ pub fn push_button(
 
 /// A flat, full-width list row (`h=24`) with hover and optional selected state.
 pub fn list_row(id: impl Into<ElementId>, selected: bool, theme: Theme) -> gpui::Stateful<gpui::Div> {
+    let id: ElementId = id.into();
+    let sel = id.to_string();
     div()
         .id(id)
+        .debug_selector(move || sel)
         .w_full()
         .min_h(px(24.0))
         .px(px(10.0))

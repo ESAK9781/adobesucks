@@ -190,6 +190,7 @@ fn render_tab_item(
 
     let mut btn = div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .relative()
         .flex_1()
         .min_w(px(0.0))
@@ -293,6 +294,7 @@ fn render_thumbnails_tab(
 
     let mut list = div()
         .id("sidebar-thumbnails-scroll")
+        .debug_selector(|| "sidebar-thumbnails-scroll".to_string())
         .flex_1()
         .min_h(px(0.0))
         .w_full()
@@ -360,6 +362,7 @@ fn render_thumbnails_tab(
 
             let item = div()
                 .id(ElementId::Name(SharedString::from(format!("sidebar-thumb-{idx}"))))
+                .debug_selector(move || format!("sidebar-thumb-{idx}"))
                 .group(group.clone())
                 .relative()
                 .w_full()
@@ -414,6 +417,7 @@ fn render_thumbnails_tab(
         list = list.child(
             div()
                 .id("sidebar-thumb-end")
+                .debug_selector(|| "sidebar-thumb-end".to_string())
                 .group(group.clone())
                 .relative()
                 .w_full()
@@ -462,6 +466,7 @@ fn menu_item(
     let dispatch = dispatch.clone();
     let mut row = div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .w_full()
         .h(px(24.0))
         .px(px(10.0))
@@ -506,6 +511,7 @@ fn render_page_menu(
 
     let menu = div()
         .id("sidebar-page-menu")
+        .debug_selector(|| "sidebar-page-menu".to_string())
         .w(px(196.0))
         .p(px(4.0))
         .rounded(px(6.0))
@@ -569,6 +575,7 @@ fn render_outline_tab(
 
     div()
         .id("sidebar-outline-scroll")
+        .debug_selector(|| "sidebar-outline-scroll".to_string())
         .flex_1()
         .min_h(px(0.0))
         .w_full()
@@ -608,6 +615,7 @@ fn collect_outline_rows(
             let key_toggle = key.clone();
             div()
                 .id(ElementId::Name(SharedString::from(format!("outline-toggle-{row_idx}"))))
+                .debug_selector(move || format!("outline-toggle-{row_idx}"))
                 .w(px(14.0))
                 .h(px(20.0))
                 .flex_shrink_0()
@@ -631,6 +639,7 @@ fn collect_outline_rows(
 
         let mut row = div()
             .id(ElementId::Name(SharedString::from(format!("outline-row-{row_idx}"))))
+            .debug_selector(move || format!("outline-row-{row_idx}"))
             .w_full()
             .min_h(px(24.0))
             .pl(px(indent))
@@ -715,6 +724,7 @@ fn render_attachments_tab(
 
     let mut content = div()
         .id("sidebar-attachments-scroll")
+        .debug_selector(|| "sidebar-attachments-scroll".to_string())
         .flex_1()
         .min_h(px(0.0))
         .w_full()
@@ -873,6 +883,7 @@ fn render_security_tab(
 ) -> AnyElement {
     let mut col = div()
         .id("sidebar-security-scroll")
+        .debug_selector(|| "sidebar-security-scroll".to_string())
         .flex_1()
         .min_h(px(0.0))
         .w_full()
@@ -1090,6 +1101,7 @@ fn render_signature_row(
                 .child(
                     div()
                         .id(ElementId::Name(SharedString::from(format!("sidebar-sig-page-{idx}"))))
+                        .debug_selector(move || format!("sidebar-sig-page-{idx}"))
                         .flex_1()
                         .min_w(px(0.0))
                         .truncate()

@@ -97,6 +97,7 @@ fn modal_shell(
 
     div()
         .id(SharedString::from(format!("{id}-backdrop")))
+        .debug_selector(move || format!("{id}-backdrop"))
         .absolute()
         .inset_0()
         .occlude()
@@ -108,6 +109,7 @@ fn modal_shell(
         .child(
             div()
                 .id(SharedString::from(format!("{id}-panel")))
+                .debug_selector(move || format!("{id}-panel"))
                 .w(px(width))
                 .max_h(px(600.))
                 .rounded(px(10.))
@@ -137,6 +139,7 @@ fn button(
 ) -> AnyElement {
     let mut b = div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .h(px(26.))
         .px(px(12.))
         .flex()
@@ -172,8 +175,10 @@ fn small_button(
     theme: Theme,
     dispatch: ActionDispatcher,
 ) -> AnyElement {
+    let sel = id.to_string();
     let mut b = div()
         .id(id)
+        .debug_selector(move || sel)
         .h(px(22.))
         .px(px(8.))
         .flex()
@@ -247,6 +252,7 @@ fn segmented(
         let d = dispatch.clone();
         let mut seg = div()
             .id(SharedString::from(format!("{prefix}-{i}")))
+            .debug_selector(move || format!("{prefix}-{i}"))
             .px(px(10.))
             .flex()
             .items_center()
@@ -279,6 +285,7 @@ fn checkbox(
 ) -> AnyElement {
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .flex()
         .flex_row()
         .items_center()

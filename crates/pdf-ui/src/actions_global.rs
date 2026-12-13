@@ -408,7 +408,8 @@ impl UnbindPdfApp {
     }
 
     /// Files dropped onto the window: queue them in the Combine dialog, else open as tabs.
-    pub(crate) fn handle_drop(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+    #[doc(hidden)]
+    pub fn handle_drop(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         let (pdfs, others): (Vec<&PathBuf>, Vec<&PathBuf>) = paths.iter().partition(|p| {
             p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
         });
