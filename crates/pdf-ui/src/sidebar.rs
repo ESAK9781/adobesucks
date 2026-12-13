@@ -75,34 +75,24 @@ fn render_underline_tabs(
     theme: Theme,
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
-    let pages_badge = (page_count > 0).then(|| {
-        (
-            page_count.to_string(),
-            theme.badge_bg,
-            theme.text_muted,
-        )
-    });
-    let files_badge = (attachment_count > 0 || is_portfolio).then(|| {
+    let pages_count = (page_count > 0).then(|| (page_count.to_string(), theme.text_muted));
+    let files_count = (attachment_count > 0 || is_portfolio).then(|| {
         let label = if attachment_count > 0 {
             attachment_count.to_string()
         } else {
             "!".to_string()
         };
-        if is_portfolio {
-            (label, theme.warning_soft, theme.warning)
-        } else {
-            (label, theme.badge_bg, theme.text_muted)
-        }
+        (label, theme.text_muted)
     });
-    let locks_badge = if has_restrictions {
+    let locks_count = if has_restrictions {
         let label = if lock_count > 0 {
             lock_count.to_string()
         } else {
             "!".to_string()
         };
-        Some((label, theme.brand, rgb(0xFFFFFF).into()))
+        Some((label, theme.danger))
     } else if sig_count > 0 {
-        Some((sig_count.to_string(), theme.accent_soft, theme.accent))
+        Some((sig_count.to_string(), theme.text_muted))
     } else {
         None
     };
@@ -122,7 +112,7 @@ fn render_underline_tabs(
             "Pages",
             SidebarTab::Thumbnails,
             active == SidebarTab::Thumbnails,
-            pages_badge,
+            pages_count,
             theme,
             dispatch,
         ))
@@ -140,7 +130,7 @@ fn render_underline_tabs(
             "Files",
             SidebarTab::Attachments,
             active == SidebarTab::Attachments,
-            files_badge,
+            files_count,
             theme,
             dispatch,
         ))
@@ -149,7 +139,7 @@ fn render_underline_tabs(
             "Locks",
             SidebarTab::SecurityAndSignatures,
             active == SidebarTab::SecurityAndSignatures,
-            locks_badge,
+            locks_count,
             theme,
             dispatch,
         ))
@@ -161,7 +151,7 @@ fn render_tab_item(
     label: &'static str,
     tab_kind: SidebarTab,
     is_active: bool,
-    badge: Option<(String, Hsla, Hsla)>,
+    count: Option<(String, Hsla)>,
     theme: Theme,
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
@@ -171,19 +161,15 @@ fn render_tab_item(
         .flex_row()
         .items_center()
         .justify_center()
-        .gap(px(2.5))
+        .gap(px(3.0))
         .child(label);
 
-    if let Some((text, bg_color, fg_color)) = badge {
+    if let Some((text, fg_color)) = count {
         row = row.child(
             div()
-                .px(px(3.5))
-                .py(px(0.5))
-                .rounded_full()
-                .bg(bg_color)
                 .text_color(fg_color)
-                .text_size(px(8.5))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(9.5))
+                .font_weight(FontWeight::MEDIUM)
                 .child(text),
         );
     }
@@ -229,9 +215,8 @@ fn render_tab_item(
                 .bottom_0()
                 .left(px(4.0))
                 .right(px(4.0))
-                .h(px(2.0))
-                .rounded_t_full()
-                .bg(theme.brand),
+                .h(px(1.5))
+                .bg(theme.text_primary),
         );
     }
 
@@ -402,14 +387,14 @@ fn render_thumbnails_tab(
                         .py(px(1.0))
                         .rounded_sm()
                         .bg(if is_active {
-                            theme.brand
+                            theme.bg_active
                         } else {
                             theme.badge_bg
                         })
                         .text_color(if is_active {
-                            rgb(0xFFFFFF).into()
+                            theme.text_primary
                         } else {
-                            theme.text_secondary
+                            theme.text_muted
                         })
                         .text_size(px(10.0))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -512,13 +497,13 @@ fn render_thumbnails_tab(
                 .p(px(5.0))
                 .rounded_md()
                 .bg(if is_active {
-                    theme.brand_soft
+                    theme.bg_active
                 } else {
                     theme.bg_surface_elevated
                 })
                 .border_1()
                 .border_color(if is_active {
-                    theme.brand
+                    theme.text_secondary
                 } else {
                     theme.border_subtle
                 })
@@ -711,7 +696,7 @@ fn collect_outline_rows(
             .justify_between()
             .gap(px(4.0))
             .bg(if is_current {
-                theme.brand_soft
+                theme.bg_active
             } else {
                 gpui::transparent_black()
             })
@@ -739,7 +724,7 @@ fn collect_outline_rows(
                         div()
                             .text_size(px(9.5))
                             .text_color(if is_current {
-                                theme.brand
+                                theme.text_primary
                             } else {
                                 theme.text_muted
                             })
@@ -774,12 +759,12 @@ fn collect_outline_rows(
                         .py(px(0.5))
                         .rounded_sm()
                         .bg(if is_current {
-                            theme.brand
+                            theme.bg_active
                         } else {
                             theme.badge_bg
                         })
                         .text_color(if is_current {
-                            rgb(0xFFFFFF).into()
+                            theme.text_primary
                         } else {
                             theme.text_muted
                         })
@@ -840,9 +825,9 @@ fn render_attachments_tab(
             .w_full()
             .p(px(8.0))
             .rounded_md()
-            .bg(theme.warning_soft)
+            .bg(theme.bg_surface_elevated)
             .border_1()
-            .border_color(theme.warning)
+            .border_color(theme.border)
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -857,14 +842,16 @@ fn render_attachments_tab(
                         div()
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.warning)
+                            .text_color(theme.text_primary)
                             .child("PDF Portfolio"),
                     )
-                    .child(render_pill(
-                        format!("{} files", files.len()),
-                        theme.warning,
-                        rgb(0x111317).into(),
-                    )),
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.warning)
+                            .child(format!("{} files", files.len())),
+                    ),
             )
             .child(
                 div()
@@ -879,15 +866,17 @@ fn render_attachments_tab(
                     .h(px(28.0))
                     .px(px(8.0))
                     .rounded_md()
-                    .bg(theme.warning)
-                    .text_color(rgb(0x111317))
+                    .bg(theme.bg_surface_elevated)
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_color(theme.text_primary)
                     .text_size(px(11.0))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(move |s| s.opacity(0.9))
+                    .hover(move |s| s.bg(theme.bg_active))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         dispatch_flatten(UiAction::ExecuteFlattenPortfolio, window, cx);
                     })
@@ -928,7 +917,7 @@ fn render_attachments_tab(
 }
 
 fn render_embedded_file_card(file: &EmbeddedFileInfo, theme: Theme) -> AnyElement {
-    let (kind_label, kind_bg, kind_fg) = classify_embedded_file(file, theme);
+    let kind_label = classify_embedded_file(file);
 
     let mut card = div()
         .w_full()
@@ -958,7 +947,14 @@ fn render_embedded_file_card(file: &EmbeddedFileInfo, theme: Theme) -> AnyElemen
                         .text_color(theme.text_primary)
                         .child(file.name.clone()),
                 )
-                .child(render_pill(kind_label.to_string(), kind_bg, kind_fg)),
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(9.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_muted)
+                        .child(kind_label),
+                ),
         )
         .child(
             div()
@@ -995,7 +991,7 @@ fn render_embedded_file_card(file: &EmbeddedFileInfo, theme: Theme) -> AnyElemen
     card.into_any_element()
 }
 
-fn classify_embedded_file(file: &EmbeddedFileInfo, theme: Theme) -> (&'static str, Hsla, Hsla) {
+fn classify_embedded_file(file: &EmbeddedFileInfo) -> &'static str {
     let lower = file.name.to_ascii_lowercase();
     let mime = file
         .mime_type
@@ -1004,7 +1000,7 @@ fn classify_embedded_file(file: &EmbeddedFileInfo, theme: Theme) -> (&'static st
         .to_ascii_lowercase();
 
     if file.is_pdf || lower.ends_with(".pdf") || mime.contains("pdf") {
-        ("PDF", theme.brand_soft, theme.brand)
+        "PDF"
     } else if lower.ends_with(".png")
         || lower.ends_with(".jpg")
         || lower.ends_with(".jpeg")
@@ -1014,7 +1010,7 @@ fn classify_embedded_file(file: &EmbeddedFileInfo, theme: Theme) -> (&'static st
         || lower.ends_with(".tiff")
         || mime.starts_with("image/")
     {
-        ("IMG", theme.accent_soft, theme.accent)
+        "IMG"
     } else if lower.ends_with(".txt")
         || lower.ends_with(".csv")
         || lower.ends_with(".xml")
@@ -1022,9 +1018,9 @@ fn classify_embedded_file(file: &EmbeddedFileInfo, theme: Theme) -> (&'static st
         || lower.ends_with(".md")
         || mime.starts_with("text/")
     {
-        ("TXT", theme.success_soft, theme.success)
+        "TXT"
     } else {
-        ("FILE", theme.badge_bg, theme.text_secondary)
+        "FILE"
     }
 }
 
@@ -1100,24 +1096,10 @@ fn render_security_restrictions_card(
             .gap(px(4.0))
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(5.0))
-                    .child(
-                        div()
-                            .w(px(6.0))
-                            .h(px(6.0))
-                            .rounded_full()
-                            .bg(theme.success),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child("Unrestricted"),
-                    ),
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .child("Unrestricted"),
             )
             .child(
                 div()
@@ -1181,9 +1163,9 @@ fn render_security_restrictions_card(
         .w_full()
         .p(px(8.0))
         .rounded_md()
-        .bg(theme.brand_soft)
+        .bg(theme.bg_surface_elevated)
         .border_1()
-        .border_color(theme.brand)
+        .border_color(theme.border)
         .flex()
         .flex_col()
         .gap(px(7.0))
@@ -1198,14 +1180,15 @@ fn render_security_restrictions_card(
                     div()
                         .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.brand)
+                        .text_color(theme.danger)
                         .child("Locked PDF"),
                 )
-                .child(render_pill(
-                    format!("{} locked", lock_items.len()),
-                    theme.brand,
-                    rgb(0xFFFFFF).into(),
-                )),
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(theme.text_muted)
+                        .child(format!("{} locked", lock_items.len())),
+                ),
         )
         .child(
             div()
@@ -1219,12 +1202,11 @@ fn render_security_restrictions_card(
                         .items_center()
                         .gap(px(4.0))
                         .text_size(px(10.5))
-                        .text_color(theme.text_primary)
+                        .text_color(theme.text_secondary)
                         .child(
                             div()
-                                .text_color(theme.brand)
-                                .font_weight(FontWeight::BOLD)
-                                .child("•"),
+                                .text_color(theme.text_muted)
+                                .child("–"),
                         )
                         .child(item)
                 })),
@@ -1250,15 +1232,17 @@ fn render_security_restrictions_card(
                 .h(px(28.0))
                 .px(px(8.0))
                 .rounded_md()
-                .bg(theme.brand)
-                .text_color(rgb(0xFFFFFF))
+                .bg(theme.bg_surface_elevated)
+                .border_1()
+                .border_color(theme.border)
+                .text_color(theme.text_primary)
                 .text_size(px(11.0))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(move |s| s.opacity(0.9))
+                .hover(move |s| s.bg(theme.bg_active))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     dispatch_strip(UiAction::StripAllLocks, window, cx);
                 })
@@ -1268,23 +1252,19 @@ fn render_security_restrictions_card(
 }
 
 fn render_perm_chip(label: &'static str, allowed: bool, theme: Theme) -> AnyElement {
-    let (bg, fg, prefix) = if allowed {
-        (theme.success_soft, theme.success, "✓ ")
+    let (fg, prefix) = if allowed {
+        (theme.text_secondary, "✓ ")
     } else {
-        (theme.bg_surface, theme.danger, "✕ ")
+        (theme.danger, "✕ ")
     };
 
     div()
         .px(px(5.0))
         .py(px(1.5))
         .rounded_sm()
-        .bg(bg)
+        .bg(theme.bg_surface)
         .border_1()
-        .border_color(if allowed {
-            theme.success_soft
-        } else {
-            theme.danger_soft
-        })
+        .border_color(theme.border_subtle)
         .text_size(px(9.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
@@ -1342,7 +1322,7 @@ fn render_signatures_section(
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(move |s| s.bg(theme.bg_hover))
+                .hover(move |s| s.bg(theme.bg_active))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     dispatch_sign(
                         UiAction::OpenModal(ModalKind::SignDocument {
@@ -1385,11 +1365,11 @@ fn render_signature_card(
     theme: Theme,
     dispatch: &ActionDispatcher,
 ) -> AnyElement {
-    let (status_label, status_bg, status_fg) = match &sig.status {
-        SignatureStatus::Valid => ("Valid", theme.success_soft, theme.success),
-        SignatureStatus::DigestMismatch => ("Mismatch", theme.danger_soft, theme.danger),
-        SignatureStatus::Unsigned => ("Unsigned", theme.accent_soft, theme.accent),
-        SignatureStatus::ParseError(_) => ("Error", theme.warning_soft, theme.warning),
+    let (status_label, status_fg) = match &sig.status {
+        SignatureStatus::Valid => ("Valid", theme.text_secondary),
+        SignatureStatus::DigestMismatch => ("Mismatch", theme.danger),
+        SignatureStatus::Unsigned => ("Unsigned", theme.text_muted),
+        SignatureStatus::ParseError(_) => ("Error", theme.warning),
     };
 
     let page_index = sig.page_index;
@@ -1427,11 +1407,14 @@ fn render_signature_card(
                             sig.field_name.clone()
                         }),
                 )
-                .child(render_pill(
-                    status_label.to_string(),
-                    status_bg,
-                    status_fg,
-                )),
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(9.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(status_fg)
+                        .child(status_label),
+                ),
         );
 
     let mut details = div().flex().flex_col().gap(px(2.0));
@@ -1458,9 +1441,9 @@ fn render_signature_card(
             ))))
             .mt(px(1.0))
             .text_size(px(10.0))
-            .text_color(theme.accent)
+            .text_color(theme.text_secondary)
             .cursor_pointer()
-            .hover(move |s| s.text_color(theme.accent_hover))
+            .hover(move |s| s.text_color(theme.text_primary))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 dispatch_jump(UiAction::GoToPage(page_index), window, cx);
             })
@@ -1473,14 +1456,10 @@ fn render_signature_card(
         card = card.child(
             div()
                 .w_full()
-                .px(px(5.0))
-                .py(px(2.5))
-                .rounded_sm()
-                .bg(theme.danger_soft)
                 .text_color(theme.danger)
                 .text_size(px(9.5))
                 .font_weight(FontWeight::MEDIUM)
-                .child("⚠ DocMDP lock attached"),
+                .child("DocMDP lock attached"),
         );
     }
 
@@ -1499,15 +1478,17 @@ fn render_signature_card(
                 .h(px(24.0))
                 .px(px(8.0))
                 .rounded_sm()
-                .bg(theme.accent_soft)
-                .text_color(theme.accent)
+                .bg(theme.bg_surface_elevated)
+                .border_1()
+                .border_color(theme.border)
+                .text_color(theme.text_primary)
                 .text_size(px(10.5))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(move |s| s.bg(theme.accent).text_color(rgb(0xFFFFFF)))
+                .hover(move |s| s.bg(theme.bg_active))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     dispatch_sign_now(
                         UiAction::OpenModal(ModalKind::SignDocument {
@@ -1554,20 +1535,6 @@ fn render_sig_meta_line(label: &'static str, value: &str, theme: Theme) -> AnyEl
 // ============================================================================
 // Shared UI helpers
 // ============================================================================
-
-fn render_pill(label: String, bg: Hsla, fg: Hsla) -> AnyElement {
-    div()
-        .flex_shrink_0()
-        .px(px(5.0))
-        .py(px(1.0))
-        .rounded_full()
-        .bg(bg)
-        .text_color(fg)
-        .text_size(px(9.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
-        .into_any_element()
-}
 
 fn render_empty_state(title: &'static str, detail: &'static str, theme: Theme) -> AnyElement {
     div()
