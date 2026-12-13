@@ -308,6 +308,23 @@ fn checkbox(
 }
 
 /// Path text with a "Change…" button.
+/// `~`-relative path, trimmed from the left so the file/folder name stays visible.
+fn short_path(path: &str) -> String {
+    let mut p = path.to_string();
+    if let Some(home) = std::env::var_os("HOME").map(|h| h.to_string_lossy().into_owned())
+        && !home.is_empty()
+        && p.starts_with(&home)
+    {
+        p = format!("~{}", &p[home.len()..]);
+    }
+    let n = p.chars().count();
+    if n > 44 {
+        let tail: String = p.chars().skip(n - 43).collect();
+        p = format!("…{tail}");
+    }
+    p
+}
+
 fn path_row(
     id: &'static str,
     path: String,
@@ -315,6 +332,7 @@ fn path_row(
     theme: Theme,
     dispatch: ActionDispatcher,
 ) -> AnyElement {
+    let path = short_path(&path);
     div()
         .flex()
         .flex_row()
@@ -536,7 +554,10 @@ fn render_nuke_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyE
         "modal-nuke",
         500.0,
         "Nuke PDF",
-        Some(format!("Rebuilds {pages} pages as images to remove restrictions.")),
+        Some(format!(
+            "Rebuilds {pages} {} as images to remove restrictions.",
+            if pages == 1 { "page" } else { "pages" }
+        )),
         rows,
         Primary { label: "Nuke PDF", action: UiAction::ExecuteNuke, enabled: pages > 0 },
         state,

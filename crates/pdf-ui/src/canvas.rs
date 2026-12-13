@@ -394,7 +394,12 @@ fn render_document(
         .bg(theme.bg_canvas)
         .child(stack)
         .children(reading_mode_frame(state.reading_mode))
-        .child(render_status_pill(state, tab, dispatch))
+        .child(render_status_pill(
+            state,
+            tab,
+            dispatch,
+            scroll.map(|h| f32::from(h.bounds().size.width)).unwrap_or(0.0),
+        ))
         .into_any_element()
 }
 
@@ -573,7 +578,16 @@ fn hud_segment(
     seg.child(label).into_any_element()
 }
 
-fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: ActionDispatcher) -> AnyElement {
+fn render_status_pill(
+    state: &WorkspaceState,
+    tab: &DocumentTab,
+    dispatch: ActionDispatcher,
+    canvas_width: f32,
+) -> AnyElement {
+    // Drop lower-priority groups when the canvas is too narrow for the full HUD
+    // (0 = not measured yet: show everything).
+    let show_reading = canvas_width == 0.0 || canvas_width >= 720.0;
+    let show_view = canvas_width == 0.0 || canvas_width >= 540.0;
     let theme = &state.theme;
     let count = tab.page_infos.len();
     let cur = if count == 0 { 0 } else { tab.current_page.min(count - 1) + 1 };
@@ -651,14 +665,14 @@ fn render_status_pill(state: &WorkspaceState, tab: &DocumentTab, dispatch: Actio
                 .child(hud_button(theme, "hud-zoom-in", "+", tab.zoom < MAX_ZOOM, on_click_dispatch(d, UiAction::ZoomIn)))
                 .child(hud_segment(theme, "hud-fit-width", "Fit Width", state.fit_mode == FitMode::Width, on_click_dispatch(d, UiAction::ZoomFitWidth)))
                 .child(hud_segment(theme, "hud-fit-page", "Fit Page", state.fit_mode == FitMode::Page, on_click_dispatch(d, UiAction::ZoomFitPage)))
-                .child(hud_divider(theme))
                 // View mode
-                .children(view_modes.into_iter().map(|(id, label, mode)| {
+                .children(show_view.then(|| hud_divider(theme)))
+                .children(view_modes.into_iter().filter(|_| show_view).map(|(id, label, mode)| {
                     hud_segment(theme, id, label, tab.view_mode == mode, on_click_dispatch(d, UiAction::SetViewMode(mode)))
                 }))
-                .child(hud_divider(theme))
                 // Reading mode
-                .children(reading_modes.into_iter().map(|(id, label, mode)| {
+                .children(show_reading.then(|| hud_divider(theme)))
+                .children(reading_modes.into_iter().filter(|_| show_reading).map(|(id, label, mode)| {
                     hud_segment(theme, id, label, state.reading_mode == mode, on_click_dispatch(d, UiAction::SetReadingMode(mode)))
                 })),
         )
