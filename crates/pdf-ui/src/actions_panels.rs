@@ -1,6 +1,7 @@
 //! Action handlers for the sidebar and inspector (page organization, attachments,
 //! annotation style, metadata editing, panel sizing).
 
+use crate::dialogs::DialogExt;
 use crate::state::{
     DocumentTab, TextTarget, ToastKind, UiAction, WorkspaceState, PANEL_MAX_WIDTH, PANEL_MIN_WIDTH,
 };
@@ -323,7 +324,7 @@ impl UnbindPdfApp {
             .set_title("Extract Pages")
             .set_file_name(format!("{stem}_extract.pdf"))
             .add_filter("PDF", &["pdf"])
-            .save_file()
+            .save_file_h()
         else {
             return;
         };
@@ -360,7 +361,7 @@ impl UnbindPdfApp {
             .and_then(|s| s.to_str())
             .unwrap_or("attachment")
             .to_string();
-        let Some(path) = rfd::FileDialog::new().set_title("Save Attachment").set_file_name(file_name).save_file()
+        let Some(path) = rfd::FileDialog::new().set_title("Save Attachment").set_file_name(file_name).save_file_h()
         else {
             return;
         };

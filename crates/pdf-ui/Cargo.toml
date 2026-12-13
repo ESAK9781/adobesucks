@@ -29,3 +29,4 @@ objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSGeom
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3"

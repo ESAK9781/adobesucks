@@ -335,6 +335,7 @@ fn render_document(
     // (and fully scrollable) when wider.
     let mut stack = div()
         .id(SharedString::from(format!("canvas-scroll-{}", tab.id)))
+        .debug_selector(move || format!("canvas-scroll-{}", tab.id))
         .size_full()
         .overflow_y_scroll()
         .overflow_x_scroll()
@@ -478,6 +479,7 @@ fn render_page(
 
     let mut sheet = div()
         .id(SharedString::from(format!("page-{}-{page}", tab.id)))
+        .debug_selector(move || format!("page-{}-{page}", tab.id))
         .relative()
         .flex_none()
         .w(px(display_w))
@@ -534,6 +536,7 @@ fn hud_button(
     let hover_bg = theme.bg_hover;
     let mut b = div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .flex_none()
         .w(px(22.0))
         .h(px(22.0))
@@ -561,6 +564,7 @@ fn hud_segment(
     let hover_bg = theme.bg_hover;
     let mut seg = div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .flex_none()
         .h(px(22.0))
         .px(px(7.0))
@@ -615,6 +619,7 @@ fn render_status_pill(
         .child(
             div()
                 .id("canvas-hud")
+                .debug_selector(|| "canvas-hud".to_string())
                 .flex()
                 .flex_row()
                 .flex_none()
@@ -648,6 +653,7 @@ fn render_status_pill(
                 .child(
                     div()
                         .id("hud-zoom-reset")
+                        .debug_selector(|| "hud-zoom-reset".to_string())
                         .flex_none()
                         .min_w(px(40.0))
                         .h(px(22.0))
@@ -694,6 +700,7 @@ fn welcome_button(
     let hover_bg = theme.bg_hover;
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .flex()
         .flex_row()
         .items_center()
@@ -727,6 +734,7 @@ fn sample_link(theme: &Theme, dispatch: &ActionDispatcher, kind: &'static str, l
     let hover_text = theme.text_primary;
     div()
         .id(SharedString::from(format!("demo-{kind}")))
+        .debug_selector(move || format!("demo-{kind}"))
         .text_color(theme.text_muted)
         .cursor_pointer()
         .hover(move |s| s.text_color(hover_text))
@@ -757,6 +765,7 @@ fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElem
 
     div()
         .id("welcome-scroll")
+        .debug_selector(|| "welcome-scroll".to_string())
         .flex_1()
         .size_full()
         .overflow_y_scroll()

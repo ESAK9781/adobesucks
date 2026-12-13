@@ -448,6 +448,7 @@ pub fn render_command_palette(
 
     let mut list = div()
         .id("palette-command-list")
+        .debug_selector(|| "palette-command-list".to_string())
         .track_scroll(scroll)
         .flex()
         .flex_col()
@@ -476,6 +477,7 @@ pub fn render_command_palette(
 
             let mut row = div()
                 .id(("palette-row", idx))
+                .debug_selector(move || format!("palette-row-{idx}"))
                 .relative()
                 .mx(px(6.))
                 .px_3()
@@ -575,6 +577,7 @@ pub fn render_command_palette(
 
     div()
         .id("palette-backdrop")
+        .debug_selector(|| "palette-backdrop".to_string())
         .absolute()
         .inset_0()
         .occlude()
@@ -804,6 +807,7 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
 
     div()
         .id("shortcuts-backdrop")
+        .debug_selector(|| "shortcuts-backdrop".to_string())
         .absolute()
         .inset_0()
         .occlude()
@@ -817,6 +821,7 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
         .child(
             div()
                 .id("shortcuts-dialog")
+        .debug_selector(|| "shortcuts-dialog".to_string())
                 .w(px(680.))
                 .rounded_lg()
                 .bg(theme.bg_surface_elevated)
@@ -876,6 +881,7 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
                         .child(
                             div()
                                 .id("shortcuts-close-btn")
+        .debug_selector(|| "shortcuts-close-btn".to_string())
                                 .w(px(24.))
                                 .h(px(24.))
                                 .rounded(px(5.))

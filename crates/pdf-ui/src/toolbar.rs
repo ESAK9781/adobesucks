@@ -144,8 +144,11 @@ fn button(
     action: UiAction,
     dispatch: ActionDispatcher,
 ) -> gpui::Stateful<gpui::Div> {
+    let id: gpui::ElementId = id.into();
+    let sel = id.to_string();
     let mut el = div()
         .id(id)
+        .debug_selector(move || sel)
         .flex()
         .flex_row()
         .items_center()
@@ -251,6 +254,7 @@ fn render_tab_bar(state: &WorkspaceState, dispatch: &ActionDispatcher, width: f3
         // Close slot: "x" (hover) / unsaved dot (when dirty and not hovered).
         let mut close = div()
             .id(("doc-tab-close", idx))
+            .debug_selector(move || format!("doc-tab-close-{idx}"))
             .relative()
             .flex()
             .flex_shrink_0()
@@ -283,6 +287,7 @@ fn render_tab_bar(state: &WorkspaceState, dispatch: &ActionDispatcher, width: f3
 
         let tab_el = div()
             .id(("doc-tab", idx))
+            .debug_selector(move || format!("doc-tab-{idx}"))
             .group(group)
             .flex()
             .flex_row()
@@ -339,6 +344,7 @@ fn render_tab_bar(state: &WorkspaceState, dispatch: &ActionDispatcher, width: f3
     let mut right = div().flex().flex_row().items_center().flex_shrink_0().gap(px(2.)).child(
         div()
             .id("cmd-palette-trigger")
+            .debug_selector(|| "cmd-palette-trigger".to_string())
             .flex()
             .flex_row()
             .items_center()
@@ -643,6 +649,7 @@ pub fn render_ribbon_menu(state: &WorkspaceState, dispatch: ActionDispatcher, wi
             let active = state.tool == tool;
             let mut row = div()
                 .id(("more-tool", tool as usize))
+                .debug_selector(move || format!("more-tool-{}", tool as usize))
                 .mx(px(4.))
                 .px(px(8.))
                 .py(px(4.))

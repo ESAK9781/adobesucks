@@ -32,6 +32,7 @@ pub fn text_input(
 
     div()
         .id(SharedString::from(format!("text-input-{target:?}")))
+        .debug_selector(move || format!("text-input-{target:?}"))
         .h(px(28.))
         .px(px(8.))
         .flex()

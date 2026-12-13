@@ -126,6 +126,7 @@ fn render_tab_item(
 
     let mut btn = div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .relative()
         .flex_1()
         .min_w(px(0.0))
@@ -180,6 +181,7 @@ fn render_tab_item(
 fn scroll_col(id: &'static str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .flex_1()
         .min_h(px(0.0))
         .w_full()
@@ -251,6 +253,7 @@ fn link_button(
 ) -> AnyElement {
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .flex_shrink_0()
         .px(px(4.0))
         .py(px(1.0))
@@ -348,6 +351,7 @@ fn render_field_editor(
             col = col.child(
                 div()
                     .id("inspector-field-toggle")
+                    .debug_selector(|| "inspector-field-toggle".to_string())
                     .flex()
                     .flex_row()
                     .items_center()
@@ -391,6 +395,7 @@ fn render_field_editor(
                 let v = opt.clone();
                 let mut row = div()
                     .id(ElementId::Name(SharedString::from(format!("inspector-field-opt-{idx}"))))
+                    .debug_selector(move || format!("inspector-field-opt-{idx}"))
                     .w_full()
                     .min_h(px(24.0))
                     .px(px(8.0))
@@ -562,6 +567,7 @@ fn render_selected_annotation(
             sw_row = sw_row.child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!("inspector-swatch-{i}"))))
+                    .debug_selector(move || format!("inspector-swatch-{i}"))
                     .w(px(20.0))
                     .h(px(20.0))
                     .rounded(px(4.0))
@@ -601,6 +607,7 @@ fn render_selected_annotation(
             let color = annot.color;
             let mut cell = div()
                 .id(ElementId::Name(SharedString::from(format!("inspector-opacity-{pct}"))))
+                .debug_selector(move || format!("inspector-opacity-{pct}"))
                 .flex_1()
                 .h_full()
                 .flex()
@@ -710,6 +717,7 @@ fn action_row(
 ) -> AnyElement {
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .w_full()
         .h(px(26.0))
         .px(px(10.0))
@@ -871,6 +879,7 @@ fn render_form_fields_tab(
 
             let row = div()
                 .id(ElementId::Name(SharedString::from(format!("inspector-field-row-{idx}"))))
+                .debug_selector(move || format!("inspector-field-row-{idx}"))
                 .w_full()
                 .min_h(px(26.0))
                 .px(px(10.0))

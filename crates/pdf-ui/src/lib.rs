@@ -2,6 +2,7 @@ mod actions_panels;
 pub mod actions_global;
 mod actions_canvas;
 pub mod brand;
+pub mod dialogs;
 pub mod canvas;
 pub mod inspector;
 mod actions_modals;
@@ -20,6 +21,7 @@ use crate::state::{
     ActionDispatcher, DocumentTab, ModalKind, TextTarget, ToastKind, ToolMode, UiAction, ViewMode,
     WorkspaceState,
 };
+use crate::dialogs::DialogExt;
 use crate::theme::Theme;
 use gpui::prelude::*;
 use gpui::{
@@ -465,7 +467,7 @@ impl UnbindPdfApp {
                 if let Some(paths) = rfd::FileDialog::new()
                     .set_title("Open PDF")
                     .add_filter("PDF", &["pdf"])
-                    .pick_files()
+                    .pick_files_h()
                 {
                     for p in paths {
                         self.open_path(&p, cx);
@@ -496,7 +498,7 @@ impl UnbindPdfApp {
                 if let Some(dir) = tab.path.as_deref().and_then(Path::parent) {
                     dialog = dialog.set_directory(dir);
                 }
-                let Some(target) = dialog.save_file() else { return };
+                let Some(target) = dialog.save_file_h() else { return };
                 let tab = self.state.current_tab_mut().expect("tab checked above");
                 match tab.doc.save(Some(&target)) {
                     Ok(p) => {

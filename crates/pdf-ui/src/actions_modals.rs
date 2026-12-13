@@ -1,5 +1,6 @@
 //! Handlers for modal dialogs: merge, nuke, split, sign, watermark, Bates, export images.
 
+use crate::dialogs::DialogExt;
 use crate::state::{
     MergeEntry, ModalFlag, ModalKind, ModalSetting, TextTarget, ToastKind, UiAction,
 };
@@ -130,7 +131,7 @@ impl UnbindPdfApp {
                 if let Some(p) = rfd::FileDialog::new()
                     .set_title("Choose Certificate")
                     .add_filter("PKCS#12", &["p12", "pfx"])
-                    .pick_file()
+                    .pick_file_h()
                 {
                     f.sign_p12_path = p.display().to_string();
                     f.selected_cert_index = None;
@@ -145,17 +146,17 @@ impl UnbindPdfApp {
                 if let Some(dir) = tab.path.as_deref().and_then(Path::parent) {
                     d = d.set_directory(dir);
                 }
-                if let Some(p) = d.save_file() {
+                if let Some(p) = d.save_file_h() {
                     self.state.modal_form.nuke_opts.output_path = Some(p);
                 }
             }
             UiAction::ChooseSplitDir => {
-                if let Some(d) = rfd::FileDialog::new().set_title("Output Folder").pick_folder() {
+                if let Some(d) = rfd::FileDialog::new().set_title("Output Folder").pick_folder_h() {
                     f.split_dir = Some(d);
                 }
             }
             UiAction::ChooseExportDir => {
-                if let Some(d) = rfd::FileDialog::new().set_title("Output Folder").pick_folder() {
+                if let Some(d) = rfd::FileDialog::new().set_title("Output Folder").pick_folder_h() {
                     f.export_dir = Some(d);
                 }
             }
@@ -163,7 +164,7 @@ impl UnbindPdfApp {
                 if let Some(paths) = rfd::FileDialog::new()
                     .set_title("Add PDFs")
                     .add_filter("PDF", &["pdf"])
-                    .pick_files()
+                    .pick_files_h()
                 {
                     self.add_merge_paths(paths);
                 }
@@ -240,7 +241,7 @@ impl UnbindPdfApp {
             .add_filter("PDF", &["pdf"])
             .set_directory(&dir)
             .set_file_name(format!("{stem}_merged.pdf"))
-            .save_file()
+            .save_file_h()
         else {
             return;
         };
@@ -316,7 +317,7 @@ impl UnbindPdfApp {
                     .set_title("Save Nuked PDF As")
                     .add_filter("PDF", &["pdf"])
                     .set_file_name(format!("{}_nuked.pdf", tab_stem(tab)))
-                    .save_file()
+                    .save_file_h()
                 else {
                     return;
                 };
@@ -390,7 +391,7 @@ impl UnbindPdfApp {
             .or_else(|| tab.path.as_deref().and_then(Path::parent).map(Path::to_path_buf))
         {
             Some(d) => d,
-            None => match rfd::FileDialog::new().set_title("Output Folder").pick_folder() {
+            None => match rfd::FileDialog::new().set_title("Output Folder").pick_folder_h() {
                 Some(d) => d,
                 None => return,
             },
@@ -491,7 +492,7 @@ impl UnbindPdfApp {
         if let Some(dir) = tab.path.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(dir);
         }
-        let Some(target) = dialog.save_file() else {
+        let Some(target) = dialog.save_file_h() else {
             self.toast(ToastKind::Info, "Signing cancelled", None, cx);
             return;
         };
@@ -635,7 +636,7 @@ impl UnbindPdfApp {
         };
         let dir = match f.export_dir.clone().or_else(|| tab.path.as_deref().and_then(Path::parent).map(Path::to_path_buf)) {
             Some(d) => d,
-            None => match rfd::FileDialog::new().set_title("Output Folder").pick_folder() {
+            None => match rfd::FileDialog::new().set_title("Output Folder").pick_folder_h() {
                 Some(d) => d,
                 None => return,
             },
