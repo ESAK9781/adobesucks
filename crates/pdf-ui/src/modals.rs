@@ -11,7 +11,6 @@ use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
-use pdf_sign::CertificateSource;
 use std::path::Path;
 
 const LABEL_W: f32 = 110.0;
@@ -643,7 +642,6 @@ fn render_sign_modal(
         );
     }
     for (i, c) in f.discovered_certs.iter().enumerate() {
-        let supported = !matches!(c.source, CertificateSource::MacKeychain { .. });
         let selected = f.selected_cert_index == Some(i) && f.sign_p12_path.is_empty();
         let d = dispatch.clone();
         let mut row = div()
@@ -666,7 +664,7 @@ fn render_sign_modal(
                         div()
                             .text_xs()
                             .whitespace_nowrap()
-                            .text_color(if supported { theme.text_primary } else { theme.text_muted })
+                            .text_color(theme.text_primary)
                             .child(c.subject_cn.clone()),
                     )
                     .child(
@@ -677,11 +675,7 @@ fn render_sign_modal(
                             .child(format!("Issued by {}", c.issuer_cn)),
                     ),
             );
-        if !supported {
-            row = row.child(div().text_xs().text_color(theme.text_muted).child("Not supported yet"));
-        } else {
-            row = row.cursor_pointer().hover(move |s| s.bg(theme.bg_hover));
-        }
+        row = row.cursor_pointer().hover(move |s| s.bg(theme.bg_hover));
         row = row.on_click(move |_ev, window, cx| {
             cx.stop_propagation();
             d(UiAction::SelectCertificate(i), window, cx);

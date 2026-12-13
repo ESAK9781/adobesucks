@@ -25,3 +25,7 @@ log.workspace = true
 [dev-dependencies]
 rcgen.workspace = true
 pdf-engine.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "3", features = ["macos-12"] }
+sha1 = "0.10"

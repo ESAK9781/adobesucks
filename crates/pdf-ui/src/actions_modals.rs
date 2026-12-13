@@ -121,21 +121,9 @@ impl UnbindPdfApp {
                 ModalFlag::SignVisible => f.sign_visible ^= true,
             },
             UiAction::SelectCertificate(i) => {
-                let supported = f.discovered_certs.get(i).map(|c| {
-                    !matches!(c.source, pdf_sign::CertificateSource::MacKeychain { .. })
-                });
-                match supported {
-                    Some(true) => {
-                        f.selected_cert_index = Some(i);
-                        f.sign_p12_path.clear();
-                    }
-                    Some(false) => self.toast(
-                        ToastKind::Info,
-                        "Keychain identities aren't supported yet",
-                        Some("Export the identity as .p12 and choose the file.".into()),
-                        cx,
-                    ),
-                    None => {}
+                if i < f.discovered_certs.len() {
+                    f.selected_cert_index = Some(i);
+                    f.sign_p12_path.clear();
                 }
             }
             UiAction::ChooseP12 => {
@@ -384,6 +372,9 @@ impl UnbindPdfApp {
     // ---------------------------------------------------------------- split
 
     pub(crate) fn execute_split(&mut self, cx: &mut Context<Self>) {
+        if self.state.modal_form.modal_busy {
+            return;
+        }
         let Some(tab) = self.state.current_tab() else { return };
         let count = tab.page_infos.len();
         let ranges = match parse_page_ranges(&self.state.modal_form.split_ranges, count) {
@@ -404,35 +395,56 @@ impl UnbindPdfApp {
                 None => return,
             },
         };
-        let parts = match pdf_engine::pages::split_document(&tab.doc.doc, &ranges) {
-            Ok(p) => p,
-            Err(e) => return self.error("Split failed", e, cx),
-        };
-        let mut written = Vec::new();
-        for (i, mut part) in parts.into_iter().enumerate() {
-            let (a, b) = ranges[i];
-            let path = unique_path(&dir, &format!("{stem}_p{}-{}", a + 1, b + 1), "pdf");
-            if let Err(e) = part.save(&path) {
-                return self.error(format!("Couldn't write {}", path.display()), e, cx);
-            }
-            written.push(path);
-        }
-        self.state.active_modal = ModalKind::None;
-        self.state.text_focus = None;
-        for p in written.iter().take(4) {
-            self.open_path(p, cx);
-        }
-        self.toast(
-            ToastKind::Success,
-            format!("Split into {} file(s)", written.len()),
-            Some(dir.display().to_string()),
-            cx,
-        );
+        let doc = tab.doc.doc.clone();
+        self.state.modal_form.modal_busy = true;
+        cx.spawn(async move |this, cx| {
+            let dir_bg = dir.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let parts = pdf_engine::pages::split_document(&doc, &ranges)
+                        .map_err(|e| format!("Split failed: {e}"))?;
+                    let mut written = Vec::new();
+                    for (i, mut part) in parts.into_iter().enumerate() {
+                        let (a, b) = ranges[i];
+                        let path = unique_path(&dir_bg, &format!("{stem}_p{}-{}", a + 1, b + 1), "pdf");
+                        part.save(&path)
+                            .map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+                        written.push(path);
+                    }
+                    Ok::<_, String>(written)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.state.modal_form.modal_busy = false;
+                match result {
+                    Ok(written) => {
+                        this.state.active_modal = ModalKind::None;
+                        this.state.text_focus = None;
+                        for p in written.iter().take(4) {
+                            this.open_path(p, cx);
+                        }
+                        this.toast(
+                            ToastKind::Success,
+                            format!("Split into {} file(s)", written.len()),
+                            Some(dir.display().to_string()),
+                            cx,
+                        );
+                    }
+                    Err(e) => this.error("Split failed", e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ----------------------------------------------------------------- sign
 
     pub(crate) fn execute_sign(&mut self, cx: &mut Context<Self>) {
+        if self.state.modal_form.modal_busy {
+            return;
+        }
         let form = self.state.modal_form.clone();
         let modal = self.state.active_modal.clone();
         let Some(tab) = self.state.current_tab_mut() else { return };
@@ -443,35 +455,14 @@ impl UnbindPdfApp {
             _ => (None, tab.current_page, PdfRect::new(360.0, 60.0, 560.0, 120.0)),
         };
 
-        let signer: Result<Box<dyn pdf_sign::PdfSigner>, String> = if !form.sign_p12_path.trim().is_empty() {
-            pdf_sign::Pkcs12Signer::from_file(Path::new(form.sign_p12_path.trim()), &form.sign_password)
-                .map(|s| Box::new(s) as Box<dyn pdf_sign::PdfSigner>)
-                .map_err(|e| e.to_string())
+        let source = if !form.sign_p12_path.trim().is_empty() {
+            Ok(pdf_sign::CertificateSource::Pkcs12 { path: form.sign_p12_path.trim().to_string() })
         } else if let Some(cert) = form.selected_cert_index.and_then(|i| form.discovered_certs.get(i)) {
-            match &cert.source {
-                pdf_sign::CertificateSource::Pkcs11 { module_path, slot_id, key_id_hex, .. } => {
-                    pdf_sign::Pkcs11Signer::from_token(
-                        module_path.clone(),
-                        *slot_id,
-                        key_id_hex,
-                        form.sign_password.clone(),
-                    )
-                    .map(|s| Box::new(s) as Box<dyn pdf_sign::PdfSigner>)
-                    .map_err(|e| e.to_string())
-                }
-                pdf_sign::CertificateSource::Pkcs12 { path } => {
-                    pdf_sign::Pkcs12Signer::from_file(Path::new(path), &form.sign_password)
-                        .map(|s| Box::new(s) as Box<dyn pdf_sign::PdfSigner>)
-                        .map_err(|e| e.to_string())
-                }
-                pdf_sign::CertificateSource::MacKeychain { .. } => {
-                    Err("Keychain identities aren't supported yet. Export a .p12 and choose it.".into())
-                }
-            }
+            Ok(cert.source.clone())
         } else {
-            Err("Choose a certificate or a .p12 file first".into())
+            Err("Choose a certificate or a .p12 file first".to_string())
         };
-        let signer = match signer {
+        let source = match source {
             Ok(s) => s,
             Err(e) => return self.error("Can't sign", e, cx),
         };
@@ -488,11 +479,9 @@ impl UnbindPdfApp {
         if let Err(e) = tab.doc.sync_bytes() {
             return self.error("Can't sign", e, cx);
         }
-        let signed = match pdf_sign::sign_pdf_bytes(&tab.doc.raw_bytes, signer.as_ref(), &appearance) {
-            Ok(b) => b,
-            Err(e) => return self.error("Signing failed", e, cx),
-        };
+        let bytes = tab.doc.raw_bytes.clone();
 
+        // Ask where to save before touching the token, so a cancel never costs a PIN prompt.
         // Signed bytes must be written verbatim: re-serializing would break the ByteRange.
         let stem = tab_stem(tab);
         let mut dialog = rfd::FileDialog::new()
@@ -506,20 +495,44 @@ impl UnbindPdfApp {
             self.toast(ToastKind::Info, "Signing cancelled", None, cx);
             return;
         };
-        if let Err(e) = std::fs::write(&target, &signed) {
-            return self.error(format!("Couldn't write {}", target.display()), e, cx);
-        }
-        let signer_name = signer.subject_cn();
-        self.state.active_modal = ModalKind::None;
-        self.state.text_focus = None;
-        self.state.modal_form.sign_password.clear();
-        self.open_path(&target, cx);
-        self.toast(
-            ToastKind::Success,
-            format!("Signed by {signer_name}"),
-            Some(target.display().to_string()),
-            cx,
-        );
+
+        let password = form.sign_password.clone();
+        self.state.modal_form.modal_busy = true;
+        cx.spawn(async move |this, cx| {
+            let target_bg = target.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // Token login / Keychain prompts happen here, off the UI thread.
+                    let signer = build_signer(&source, &password)?;
+                    let signed = pdf_sign::sign_pdf_bytes(&bytes, signer.as_ref(), &appearance)
+                        .map_err(|e| format!("Signing failed: {e}"))?;
+                    std::fs::write(&target_bg, &signed)
+                        .map_err(|e| format!("Couldn't write {}: {e}", target_bg.display()))?;
+                    Ok::<_, String>(signer.subject_cn())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.state.modal_form.modal_busy = false;
+                match result {
+                    Ok(name) => {
+                        this.state.active_modal = ModalKind::None;
+                        this.state.text_focus = None;
+                        this.state.modal_form.sign_password.clear();
+                        this.open_path(&target, cx);
+                        this.toast(
+                            ToastKind::Success,
+                            format!("Signed by {name}"),
+                            Some(target.display().to_string()),
+                            cx,
+                        );
+                    }
+                    Err(e) => this.error("Can't sign", e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn refresh_certificates(&mut self, cx: &mut Context<Self>, quiet: bool) {
@@ -536,10 +549,7 @@ impl UnbindPdfApp {
             Err(e) => errors.push(format!("Keychain: {e}")),
         }
         let n = certs.len();
-        // Never auto-select a keychain identity: it can't sign yet.
-        let selected = certs
-            .iter()
-            .position(|c| !matches!(c.source, pdf_sign::CertificateSource::MacKeychain { .. }));
+        let selected = if certs.is_empty() { None } else { Some(0) };
         self.state.modal_form.discovered_certs = certs;
         if self.state.modal_form.sign_p12_path.is_empty() {
             self.state.modal_form.selected_cert_index = selected;
@@ -679,5 +689,32 @@ impl UnbindPdfApp {
             });
         })
         .detach();
+    }
+}
+
+/// Construct a signer for the chosen source. May block on token login or Keychain prompts.
+fn build_signer(
+    source: &pdf_sign::CertificateSource,
+    password: &str,
+) -> Result<Box<dyn pdf_sign::PdfSigner>, String> {
+    use pdf_sign::CertificateSource as S;
+    match source {
+        S::Pkcs11 { module_path, slot_id, key_id_hex, .. } => pdf_sign::Pkcs11Signer::from_token(
+            module_path.clone(),
+            *slot_id,
+            key_id_hex,
+            password.to_string(),
+        )
+        .map(|s| Box::new(s) as Box<dyn pdf_sign::PdfSigner>)
+        .map_err(|e| e.to_string()),
+        S::Pkcs12 { path } => pdf_sign::Pkcs12Signer::from_file(Path::new(path), password)
+            .map(|s| Box::new(s) as Box<dyn pdf_sign::PdfSigner>)
+            .map_err(|e| e.to_string()),
+        #[cfg(target_os = "macos")]
+        S::MacKeychain { identity_hash } => pdf_sign::KeychainSigner::from_identity_hash(identity_hash)
+            .map(|s| Box::new(s) as Box<dyn pdf_sign::PdfSigner>)
+            .map_err(|e| e.to_string()),
+        #[cfg(not(target_os = "macos"))]
+        S::MacKeychain { .. } => Err("Keychain identities are only available on macOS".into()),
     }
 }

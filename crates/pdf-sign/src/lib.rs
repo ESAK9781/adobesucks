@@ -1,5 +1,7 @@
 pub mod cms_builder;
 pub mod keychain;
+#[cfg(target_os = "macos")]
+pub mod keychain_signer;
 pub mod pdf_embed;
 pub mod pkcs11;
 pub mod pkcs12;
@@ -112,6 +114,8 @@ pub trait PdfSigner: Send + Sync {
 }
 
 pub use cms_builder::CmsVerifyResult;
+#[cfg(target_os = "macos")]
+pub use keychain_signer::KeychainSigner;
 pub use pkcs11::Pkcs11Signer;
 pub use pkcs12::{InMemoryRsaSigner, PemSigner, Pkcs12Signer};
 
