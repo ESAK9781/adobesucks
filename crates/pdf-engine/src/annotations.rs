@@ -111,6 +111,10 @@ pub fn extract_annotations(doc: &Document, page_index: Option<usize>) -> Vec<Ann
             let Some(subtype) = dict_get_name(doc, dict, b"Subtype") else {
                 continue;
             };
+            // Popup windows are UI chrome for another annotation, not annotations themselves.
+            if subtype.as_slice() == b"Popup" {
+                continue;
+            }
             let Some(kind) = subtype_to_kind(&subtype) else {
                 continue;
             };
@@ -456,6 +460,84 @@ pub fn add_annotation(doc: &mut Document, annot: &AnnotationInfo) -> PdfResult<(
     Ok(())
 }
 
+/// Where a link annotation points.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// Zero-based page index.
+    Page(usize),
+    Uri(String),
+}
+
+/// Resolve the destination of a link annotation (explicit `/Dest` array, `/A` GoTo with
+/// an explicit destination, or `/A` URI action).
+pub fn link_target(doc: &Document, page_index: usize, annot_id: &str) -> Option<LinkTarget> {
+    let page_id = page_id_at(doc, page_index).ok()?;
+    let pages = crate::pages::page_index_map(doc);
+    let page_of = |arr: &[Object]| -> Option<LinkTarget> {
+        let r = arr.first()?.as_reference().ok()?;
+        pages.get(&r).copied().map(LinkTarget::Page)
+    };
+    for (i, entry) in page_annots(doc, page_id).iter().enumerate() {
+        let Some(dict) = as_dict_any(resolve(doc, entry)) else { continue };
+        let id = dict_get_text(doc, dict, b"NM")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| fallback_annot_id(entry, i));
+        if id != annot_id {
+            continue;
+        }
+        if let Some(arr) = dict_get_array(doc, dict, b"Dest") {
+            return page_of(arr);
+        }
+        let action = crate::pages::dict_get_dict(doc, dict, b"A")?;
+        return match dict_get_name(doc, action, b"S")?.as_slice() {
+            b"GoTo" => page_of(dict_get_array(doc, action, b"D")?),
+            b"URI" => dict_get_text(doc, action, b"URI").map(LinkTarget::Uri),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Replace the `/Contents` of an annotation (found by id on `page_index`). Free-text
+/// annotations get a rebuilt appearance stream so the new text renders. Returns
+/// `Ok(false)` when the annotation does not exist.
+pub fn set_annotation_contents(
+    doc: &mut Document,
+    page_index: usize,
+    annot_id: &str,
+    contents: &str,
+) -> PdfResult<bool> {
+    let page_id = page_id_at(doc, page_index)?;
+    let Some(info) = extract_annotations(doc, Some(page_index)).into_iter().find(|a| a.id == annot_id) else {
+        return Ok(false);
+    };
+    let mut target: Option<ObjectId> = None;
+    for (i, entry) in page_annots(doc, page_id).iter().enumerate() {
+        let id = as_dict_any(resolve(doc, entry)).map(|d| {
+            dict_get_text(doc, d, b"NM")
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| fallback_annot_id(entry, i))
+        });
+        if id.as_deref() == Some(annot_id) {
+            target = entry.as_reference().ok();
+            break;
+        }
+    }
+    let Some(obj_id) = target else { return Ok(false) };
+    let mut updated = info;
+    updated.contents = Some(contents.to_string());
+    let new_ap = if updated.kind == AnnotationKind::FreeText { build_annot_appearance(doc, &updated) } else { None };
+    let dict = doc.get_dictionary_mut(obj_id)?;
+    dict.set("Contents", literal(contents));
+    dict.set("M", literal(&pdf_date_now()));
+    if let Some(ap_id) = new_ap {
+        let mut ap = Dictionary::new();
+        ap.set("N", Object::Reference(ap_id));
+        dict.set("AP", Object::Dictionary(ap));
+    }
+    Ok(true)
+}
+
 /// Remove an annotation by its `/NM` id (or fallback synthetic id) on `page_index`.
 /// Returns `Ok(true)` if an annotation was removed.
 pub fn remove_annotation(doc: &mut Document, page_index: usize, annot_id: &str) -> PdfResult<bool> {
@@ -653,5 +735,54 @@ mod tests {
         // PDF y in [20, 60] on a 100pt tall page => image y in [40, 80]; center is (70, 60)
         let idx = ((60 * rendered.width + 70) * 4) as usize;
         assert_eq!(&rendered.rgba[idx..idx + 4], &[0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn set_contents_rebuilds_free_text_and_ignores_popup() {
+        let mut doc = make_doc(&["Page 1"]);
+        let ft = make_annot("ft-9", 0, AnnotationKind::FreeText, PdfRect::new(50.0, 500.0, 250.0, 560.0));
+        add_annotation(&mut doc, &ft).unwrap();
+        assert!(set_annotation_contents(&mut doc, 0, "ft-9", "Changed text").unwrap());
+        assert!(!set_annotation_contents(&mut doc, 0, "missing", "x").unwrap());
+        let got = extract_annotations(&doc, Some(0));
+        assert_eq!(got[0].contents.as_deref(), Some("Changed text"));
+        // A Popup annotation is not reported.
+        let pid = page_id_at(&doc, 0).unwrap();
+        let mut popup = Dictionary::new();
+        popup.set("Type", name("Annot"));
+        popup.set("Subtype", name("Popup"));
+        popup.set("Rect", real_array(&[0.0, 0.0, 10.0, 10.0]));
+        let popup_id = doc.add_object(Object::Dictionary(popup));
+        push_to_array_entry(&mut doc, pid, b"Annots", Object::Reference(popup_id)).unwrap();
+        assert_eq!(extract_annotations(&doc, Some(0)).len(), 1);
+    }
+
+    #[test]
+    fn link_targets_resolve() {
+        let mut doc = make_doc(&["A", "B"]);
+        let p0 = page_id_at(&doc, 0).unwrap();
+        let p1 = page_id_at(&doc, 1).unwrap();
+        let mut goto = Dictionary::new();
+        goto.set("Type", name("Annot"));
+        goto.set("Subtype", name("Link"));
+        goto.set("NM", literal("l1"));
+        goto.set("Rect", real_array(&[0.0, 0.0, 10.0, 10.0]));
+        goto.set("Dest", Object::Array(vec![Object::Reference(p1), name("Fit")]));
+        let g = doc.add_object(Object::Dictionary(goto));
+        let mut action = Dictionary::new();
+        action.set("S", name("URI"));
+        action.set("URI", literal("https://example.com"));
+        let mut uri = Dictionary::new();
+        uri.set("Type", name("Annot"));
+        uri.set("Subtype", name("Link"));
+        uri.set("NM", literal("l2"));
+        uri.set("Rect", real_array(&[0.0, 20.0, 10.0, 30.0]));
+        uri.set("A", Object::Dictionary(action));
+        let u = doc.add_object(Object::Dictionary(uri));
+        push_to_array_entry(&mut doc, p0, b"Annots", Object::Reference(g)).unwrap();
+        push_to_array_entry(&mut doc, p0, b"Annots", Object::Reference(u)).unwrap();
+        assert_eq!(link_target(&doc, 0, "l1"), Some(LinkTarget::Page(1)));
+        assert_eq!(link_target(&doc, 0, "l2"), Some(LinkTarget::Uri("https://example.com".into())));
+        assert_eq!(link_target(&doc, 0, "nope"), None);
     }
 }

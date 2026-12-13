@@ -676,6 +676,9 @@ pub fn set_field_value(doc: &mut Document, field_name: &str, value: &str) -> Pdf
             && !value.eq_ignore_ascii_case("false")
             && value != "0";
         let _ = zadb_id;
+        if kind == FormFieldKind::Radio {
+            return set_radio(doc, field_name, checked.then_some(value));
+        }
         return set_checkbox(doc, field_name, checked);
     }
 
@@ -775,6 +778,45 @@ pub fn set_checkbox(doc: &mut Document, field_name: &str, checked: bool) -> PdfR
         }
     }
 
+    Ok(())
+}
+
+/// Select one option of a radio group by its export value (`None` clears the group).
+///
+/// Sets the group's `/V`, the selected widget's `/AS` to the export value and every
+/// sibling widget's `/AS` to `Off`. Selecting the already-selected option is a no-op
+/// that keeps it selected.
+pub fn set_radio(doc: &mut Document, field_name: &str, export_value: Option<&str>) -> PdfResult<()> {
+    let found = find_field_by_name(doc, field_name)
+        .ok_or_else(|| PdfError::Other(format!("Radio field '{field_name}' not found")))?;
+
+    let widget_has_state = |doc: &Document, wid: ObjectId, state: &str| -> bool {
+        doc.objects
+            .get(&wid)
+            .and_then(as_dict_any)
+            .and_then(|d| dict_get_dict(doc, d, b"AP"))
+            .and_then(|ap| dict_get_dict(doc, ap, b"N"))
+            .map(|n| n.has(state.as_bytes()))
+            .unwrap_or(false)
+    };
+
+    if let Some(ev) = export_value {
+        if !found.widget_ids.iter().any(|w| widget_has_state(doc, *w, ev)) {
+            return Err(PdfError::Other(format!("Radio group '{field_name}' has no option '{ev}'")));
+        }
+    }
+
+    let value = export_value.unwrap_or("Off");
+    doc.get_dictionary_mut(found.field_id)?.set("V", name(value));
+    for wid in found.widget_ids {
+        let state = match export_value {
+            Some(ev) if widget_has_state(doc, wid, ev) => ev,
+            _ => "Off",
+        };
+        if let Some(wdict) = doc.objects.get_mut(&wid).and_then(as_dict_any_mut) {
+            wdict.set("AS", name(state));
+        }
+    }
     Ok(())
 }
 
@@ -1067,5 +1109,98 @@ mod tests {
         assert_eq!(fields[1].name, "ApprovedBy");
         assert!(fields[1].is_signed);
         assert_eq!(fields[1].value.as_deref(), Some("Signer A"));
+    }
+
+    /// Radio group: parent field `Color` with widgets Red / Blue / Green (each has its own /AP /N states).
+    fn radio_doc() -> Document {
+        let mut doc = make_doc(&["Radio"]);
+        let pid = page_id_at(&doc, 0).unwrap();
+        let parent_id = doc.new_object_id();
+        let mut kids = Vec::new();
+        for (i, ev) in ["Red", "Blue", "Green"].iter().enumerate() {
+            let on = doc.add_object(Stream::new(Dictionary::new(), b"0 g".to_vec()));
+            let off = doc.add_object(Stream::new(Dictionary::new(), b"".to_vec()));
+            let mut n = Dictionary::new();
+            n.set(ev.as_bytes().to_vec(), Object::Reference(on));
+            n.set("Off", Object::Reference(off));
+            let mut ap = Dictionary::new();
+            ap.set("N", Object::Dictionary(n));
+            let mut w = Dictionary::new();
+            w.set("Type", name("Annot"));
+            w.set("Subtype", name("Widget"));
+            w.set("Parent", Object::Reference(parent_id));
+            w.set("Rect", real_array(&[10.0 + 30.0 * i as f32, 10.0, 30.0 + 30.0 * i as f32, 30.0]));
+            w.set("AP", Object::Dictionary(ap));
+            w.set("AS", name(if i == 0 { "Red" } else { "Off" }));
+            let wid = doc.add_object(Object::Dictionary(w));
+            push_to_array_entry(&mut doc, pid, b"Annots", Object::Reference(wid)).unwrap();
+            kids.push(Object::Reference(wid));
+        }
+        let mut parent = Dictionary::new();
+        parent.set("FT", name("Btn"));
+        parent.set("Ff", FF_RADIO as i64);
+        parent.set("T", literal("Color"));
+        parent.set("V", name("Red"));
+        parent.set("Kids", Object::Array(kids));
+        doc.objects.insert(parent_id, Object::Dictionary(parent));
+        let mut acro = Dictionary::new();
+        acro.set("Fields", Object::Array(vec![Object::Reference(parent_id)]));
+        let acro_id = doc.add_object(Object::Dictionary(acro));
+        doc.catalog_mut().unwrap().set("AcroForm", Object::Reference(acro_id));
+        roundtrip(&mut doc)
+    }
+
+    fn radio_states(doc: &Document) -> Vec<(String, bool)> {
+        extract_form_fields(doc)
+            .into_iter()
+            .map(|f| (f.export_value.unwrap(), f.is_checked))
+            .collect()
+    }
+
+    #[test]
+    fn radio_group_exposes_per_widget_export_values() {
+        let doc = radio_doc();
+        let fields = extract_form_fields(&doc);
+        assert_eq!(fields.len(), 3);
+        assert!(fields.iter().all(|f| f.name == "Color" && f.kind == FormFieldKind::Radio));
+        assert_eq!(
+            radio_states(&doc),
+            vec![("Red".into(), true), ("Blue".into(), false), ("Green".into(), false)]
+        );
+    }
+
+    #[test]
+    fn set_radio_selects_one_and_clears_siblings() {
+        let mut doc = radio_doc();
+        set_radio(&mut doc, "Color", Some("Blue")).unwrap();
+        let doc = roundtrip(&mut doc);
+        assert_eq!(
+            radio_states(&doc),
+            vec![("Red".into(), false), ("Blue".into(), true), ("Green".into(), false)]
+        );
+        // Parent /V updated.
+        let found = find_field_by_name(&doc, "Color").unwrap();
+        let v = doc.get_dictionary(found.field_id).unwrap().get(b"V").unwrap().as_name().unwrap().to_vec();
+        assert_eq!(v, b"Blue");
+    }
+
+    #[test]
+    fn set_radio_reselect_keeps_selected_and_rejects_unknown() {
+        let mut doc = radio_doc();
+        set_radio(&mut doc, "Color", Some("Red")).unwrap();
+        set_radio(&mut doc, "Color", Some("Red")).unwrap();
+        assert_eq!(radio_states(&doc)[0], ("Red".into(), true));
+        assert!(set_radio(&mut doc, "Color", Some("Purple")).is_err());
+        assert!(set_radio(&mut doc, "Nope", Some("Red")).is_err());
+        set_radio(&mut doc, "Color", None).unwrap();
+        assert!(radio_states(&doc).iter().all(|(_, on)| !on));
+    }
+
+    #[test]
+    fn set_field_value_routes_radio() {
+        let mut doc = radio_doc();
+        set_field_value(&mut doc, "Color", "Green").unwrap();
+        assert_eq!(radio_states(&doc)[2], ("Green".into(), true));
+        assert!(!radio_states(&doc)[0].1);
     }
 }

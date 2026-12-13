@@ -65,6 +65,32 @@ fn composite_over_white(rgba: &mut [u8]) {
     }
 }
 
+/// A parsed document ready for repeated rasterization. Parsing happens once; render
+/// calls only pay for the page they draw. Cheap to share across threads.
+pub struct RenderDoc {
+    pdf: Pdf,
+}
+
+impl RenderDoc {
+    pub fn new(bytes: &[u8]) -> PdfResult<Self> {
+        Ok(Self { pdf: load_pdf(bytes)? })
+    }
+
+    pub fn render_page(&self, page_index: usize, scale: f32) -> PdfResult<RenderedPage> {
+        render_loaded(&self.pdf, page_index, scale)
+    }
+
+    pub fn render_thumbnail(&self, page_index: usize, max_width: u32) -> PdfResult<RenderedPage> {
+        if max_width == 0 {
+            return Err(PdfError::Render("thumbnail width must be > 0".into()));
+        }
+        let pages = self.pdf.pages();
+        let page = pages.get(page_index).ok_or(PdfError::InvalidPage(page_index, pages.len()))?;
+        let (w_pt, _) = page.render_dimensions();
+        render_loaded(&self.pdf, page_index, max_width as f32 / w_pt.max(1.0))
+    }
+}
+
 /// Render a page at `scale` (1.0 = 72 DPI). Returns opaque straight RGBA8.
 pub fn render_page_from_bytes(bytes: &[u8], page_index: usize, scale: f32) -> PdfResult<RenderedPage> {
     let pdf = load_pdf(bytes)?;
@@ -139,6 +165,18 @@ mod tests {
         assert_eq!(page_dimensions_from_bytes(&bytes).unwrap(), vec![(100.0, 200.0)]);
         let p = render_page_from_bytes(&bytes, 0, 1.0).unwrap();
         assert_eq!((p.width, p.height), (100, 200));
+    }
+
+    #[test]
+    fn render_doc_is_shareable_and_cached_per_version() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<RenderDoc>();
+        let bytes = doc_with_black_box();
+        let doc = crate::PdfDocument::from_bytes(bytes).unwrap();
+        let a = doc.render_doc().unwrap();
+        let b = doc.render_doc().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&a, &b));
+        assert_eq!(a.render_page(0, 1.0).unwrap().width, 200);
     }
 
     #[test]

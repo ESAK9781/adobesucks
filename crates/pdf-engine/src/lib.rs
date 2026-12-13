@@ -23,6 +23,7 @@ pub struct PdfDocument {
     pub raw_bytes: Arc<Vec<u8>>,
     pub source_path: Option<PathBuf>,
     pub dirty: bool,
+    render_cache: std::sync::Mutex<Option<(Arc<Vec<u8>>, Arc<render::RenderDoc>)>>,
 }
 
 impl PdfDocument {
@@ -43,6 +44,7 @@ impl PdfDocument {
             raw_bytes: Arc::new(bytes),
             source_path: None,
             dirty: false,
+            render_cache: Default::default(),
         })
     }
 
@@ -86,14 +88,28 @@ impl PdfDocument {
         pages::list_page_infos(&self.doc)
     }
 
+    /// Parsed rasterizer handle for the current bytes. Parsed once per document version
+    /// and shared (`Send + Sync`) so renders can run on background threads.
+    pub fn render_doc(&self) -> PdfResult<Arc<render::RenderDoc>> {
+        let mut slot = self.render_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((bytes, doc)) = slot.as_ref()
+            && Arc::ptr_eq(bytes, &self.raw_bytes)
+        {
+            return Ok(doc.clone());
+        }
+        let doc = Arc::new(render::RenderDoc::new(&self.raw_bytes)?);
+        *slot = Some((self.raw_bytes.clone(), doc.clone()));
+        Ok(doc)
+    }
+
     /// Render a single page at `scale` (1.0 = 72 DPI, 2.0 = 144 DPI, etc.).
     pub fn render_page(&self, page_index: usize, scale: f32) -> PdfResult<RenderedPage> {
-        render::render_page_from_bytes(&self.raw_bytes, page_index, scale)
+        self.render_doc()?.render_page(page_index, scale)
     }
 
     /// Render a thumbnail fitting within `max_width` pixels.
     pub fn render_thumbnail(&self, page_index: usize, max_width: u32) -> PdfResult<RenderedPage> {
-        render::render_thumbnail_from_bytes(&self.raw_bytes, page_index, max_width)
+        self.render_doc()?.render_thumbnail(page_index, max_width)
     }
 
     /// Inspect security restrictions.

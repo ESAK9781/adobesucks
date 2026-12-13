@@ -672,7 +672,14 @@ pub fn list_page_infos(doc: &Document) -> Vec<PageInfo> {
         .enumerate()
         .map(|(index, pid)| {
             let (_, crop) = page_boxes(doc, pid);
-            PageInfo { index, width_pt: crop.width(), height_pt: crop.height(), rotation: page_rotation(doc, pid) }
+            PageInfo {
+                index,
+                width_pt: crop.width(),
+                height_pt: crop.height(),
+                rotation: page_rotation(doc, pid),
+                origin_x: crop.x1,
+                origin_y: crop.y1,
+            }
         })
         .collect()
 }
