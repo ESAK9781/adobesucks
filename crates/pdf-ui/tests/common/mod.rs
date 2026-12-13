@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::needless_lifetimes)]
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use pdf_ui::{LaunchOptions, UnbindPdfApp};
 use std::path::PathBuf;
@@ -17,8 +17,8 @@ pub fn fixture(name: &str) -> PathBuf {
 }
 
 /// Open the app with `file` loaded, in a window of `size` logical px.
-pub fn open_app(
-    cx: &mut TestAppContext,
+pub fn open_app<'a>(
+    cx: &'a mut TestAppContext,
     file: &str,
     size: Option<(f32, f32)>,
 ) -> (Entity<UnbindPdfApp>, &mut VisualTestContext) {
