@@ -29,8 +29,19 @@ pub struct Cli {
     #[arg(long, default_value_t = 900)]
     pub screenshot_delay_ms: u64,
 
+    /// Initial window size in logical px, e.g. 1280x800
+    #[arg(long, value_parser = parse_window_size)]
+    pub window_size: Option<(f32, f32)>,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
+}
+
+fn parse_window_size(s: &str) -> Result<(f32, f32), String> {
+    let (w, h) = s.split_once(['x', 'X']).ok_or("expected WIDTHxHEIGHT, e.g. 1280x800")?;
+    let w: f32 = w.trim().parse().map_err(|_| "invalid width")?;
+    let h: f32 = h.trim().parse().map_err(|_| "invalid height")?;
+    Ok((w, h))
 }
 
 #[derive(Subcommand, Debug)]

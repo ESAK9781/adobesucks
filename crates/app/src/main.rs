@@ -15,8 +15,8 @@ fn main() -> anyhow::Result<()> {
         background: args.background,
         screenshot_path: args.screenshot,
         screenshot_delay_ms: args.screenshot_delay_ms,
-        window_width: None,
-        window_height: None,
+        window_width: args.window_size.map(|s| s.0),
+        window_height: args.window_size.map(|s| s.1),
     };
 
     pdf_ui::run_app(opts)

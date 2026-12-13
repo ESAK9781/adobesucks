@@ -1,4 +1,5 @@
 mod actions_panels;
+pub mod actions_global;
 pub mod brand;
 pub mod canvas;
 pub mod inspector;
@@ -115,6 +116,7 @@ pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
     }
 
     app.run(move |cx: &mut App| {
+        actions_global::install(cx);
         if opts.background {
             cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
             platform::configure_background_app();
@@ -165,6 +167,12 @@ pub struct UnbindPdfApp {
     viewport: (f32, f32),
     /// True while page renders are still pending for the active tab.
     render_pending: bool,
+    /// Scroll position of the command palette list (kept in view by arrow keys).
+    palette_scroll: ScrollHandle,
+    /// Bumped on every find-bar edit; stale debounced searches are dropped.
+    search_gen: u64,
+    /// The user already agreed to discard unsaved changes on quit.
+    discard_confirmed: bool,
 }
 
 impl Focusable for UnbindPdfApp {
@@ -191,7 +199,11 @@ impl UnbindPdfApp {
             scale_factor: window.scale_factor(),
             viewport: (f32::from(viewport.width), f32::from(viewport.height)),
             render_pending: false,
+            palette_scroll: ScrollHandle::new(),
+            search_gen: 0,
+            discard_confirmed: false,
         };
+        this.install_close_guard(window, cx);
 
         // Open CLI files + any Finder "Open With" URLs delivered before window creation.
         let mut files = this.launch_opts.files.clone();
@@ -465,6 +477,9 @@ impl UnbindPdfApp {
     #[allow(clippy::only_used_in_recursion)]
     pub fn handle_action(&mut self, action: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         log::debug!("action: {action:?}");
+        if !matches!(action, UiAction::SetRibbonMenu(_)) {
+            self.state.ribbon_menu_open = false;
+        }
         match action {
             // ---- Files & tabs ------------------------------------------------
             UiAction::OpenFileDialog => {
@@ -512,16 +527,7 @@ impl UnbindPdfApp {
                     Err(e) => self.error("Save failed", e, cx),
                 }
             }
-            UiAction::CloseTab(i) => {
-                if i < self.state.tabs.len() {
-                    self.state.tabs.remove(i);
-                    if self.state.active_tab >= self.state.tabs.len() {
-                        self.state.active_tab = self.state.tabs.len().saturating_sub(1);
-                    } else if i < self.state.active_tab {
-                        self.state.active_tab -= 1;
-                    }
-                }
-            }
+            UiAction::CloseTab(i) => self.request_close_tab(i, window, cx),
             UiAction::SelectTab(i) => {
                 if i < self.state.tabs.len() {
                     self.state.active_tab = i;
@@ -651,7 +657,7 @@ impl UnbindPdfApp {
                         let detail = if parts.is_empty() {
                             "No restrictions were present.".to_string()
                         } else {
-                            format!("Removed {}", parts.join(", "))
+                            format!("Removed {}. Save to keep the changes.", parts.join(", "))
                         };
                         self.toast(ToastKind::Success, "All locks stripped", Some(detail), cx);
                     }
@@ -814,9 +820,6 @@ impl UnbindPdfApp {
                 self.state.modal_form.search_input = query.clone();
                 match first {
                     Some(p) => self.go_to_page(p),
-                    None if !query.trim().is_empty() => {
-                        self.toast(ToastKind::Info, format!("No matches for “{query}”"), None, cx)
-                    }
                     None => {}
                 }
                 log::debug!("search '{query}': {n} matches");
@@ -903,6 +906,8 @@ impl UnbindPdfApp {
             | UiAction::SetPanelWidth { .. }
             | UiAction::ApplyMetadataDraft) => self.handle_panel_action(a, window, cx),
             UiAction::ShowToast(kind, title, detail) => self.toast(kind, title, detail, cx),
+            UiAction::PaletteSelect(i) => self.state.modal_form.palette_selected = i,
+            UiAction::SetRibbonMenu(open) => self.state.ribbon_menu_open = open,
             UiAction::OpenModal(kind) => self.open_modal(kind, cx),
             UiAction::CloseModal => {
                 self.state.active_modal = ModalKind::None;
@@ -936,7 +941,11 @@ impl UnbindPdfApp {
         let key = ks.key.as_str();
         let typed = ks.key_char.clone().filter(|c| !c.is_empty() && !c.chars().any(char::is_control));
         let clipboard_text = if (m.platform || m.control) && key == "v" { cx.read_from_clipboard() } else { None };
-        let mut dispatch = |this: &mut Self, a: UiAction| this.handle_action(a, window, cx);
+        macro_rules! dispatch {
+            ($this:expr, $a:expr) => {
+                $this.handle_action($a, window, cx)
+            };
+        }
 
         // Focused text input captures typing (incl. ⌘V paste, ⌘A+⌫ via ⌘⌫ clear).
         if let Some(target) = self.state.text_focus {
@@ -946,10 +955,10 @@ impl UnbindPdfApp {
                 "escape" => {
                     self.state.text_focus = None;
                     if self.state.active_modal != ModalKind::None {
-                        dispatch(self, UiAction::CloseModal);
+                        dispatch!(self, UiAction::CloseModal);
                     }
                 }
-                "enter" => dispatch(self, UiAction::SubmitText(target)),
+                "enter" => dispatch!(self, UiAction::SubmitText(target)),
                 "tab" => self.state.text_focus = None,
                 "backspace" if cmd => {
                     if let Some(b) = self.state.text_buffer_mut(target) {
@@ -990,51 +999,16 @@ impl UnbindPdfApp {
             }
         }
 
-        // Global command shortcuts.
+        // ⌘-/ctrl- chords are real gpui key bindings + menu actions (see actions_global.rs);
+        // anything unbound is swallowed so it never triggers single-key tools.
         if m.platform || m.control {
-            // A modal owns the keyboard: don't act on the document behind it.
-            if self.state.active_modal != ModalKind::None
-                && self.state.active_modal != ModalKind::CommandPalette
-                && matches!(key, "o" | "s" | "w" | "z" | "y" | "b" | "i" | "f" | "k" | "p")
-            {
-                cx.stop_propagation();
-                return;
-            }
-            let action = match (key, m.shift) {
-                ("o", _) => Some(UiAction::OpenFileDialog),
-                ("s", false) => Some(UiAction::SaveDocument),
-                ("s", true) => Some(UiAction::SaveDocumentAs),
-                ("k", _) | ("p", true) => Some(UiAction::OpenModal(ModalKind::CommandPalette)),
-                ("f", _) => {
-                    if !self.state.modal_form.search_bar_open {
-                        Some(UiAction::ToggleSearchBar)
-                    } else {
-                        None
-                    }
-                }
-                ("z", false) => Some(UiAction::Undo),
-                ("z", true) | ("y", _) => Some(UiAction::Redo),
-                ("=", _) | ("+", _) => Some(UiAction::ZoomIn),
-                ("-", _) => Some(UiAction::ZoomOut),
-                ("0", _) => Some(UiAction::ZoomReset),
-                ("w", _) => Some(UiAction::CloseTab(self.state.active_tab)),
-                ("b", _) => Some(UiAction::ToggleLeftSidebar),
-                ("i", _) if m.shift => Some(UiAction::ToggleRightInspector),
-                ("g", false) if self.state.modal_form.search_bar_open => Some(UiAction::NextSearchMatch),
-                ("g", true) if self.state.modal_form.search_bar_open => Some(UiAction::PrevSearchMatch),
-                _ => None,
-            };
-            if let Some(a) = action {
-                dispatch(self, a);
-                cx.stop_propagation();
-            }
             return;
         }
 
         // Escape closes the innermost transient UI.
         if key == "escape" {
             if self.state.active_modal != ModalKind::None {
-                dispatch(self, UiAction::CloseModal);
+                dispatch!(self, UiAction::CloseModal);
             } else if self.state.current_tab().is_some_and(|t| t.editing_field_name.is_some()) {
                 if let Some(tab) = self.state.current_tab_mut() {
                     tab.editing_field_name = None;
@@ -1042,12 +1016,14 @@ impl UnbindPdfApp {
                 }
                 cx.notify();
             } else if self.state.modal_form.search_bar_open {
-                dispatch(self, UiAction::ToggleSearchBar);
+                dispatch!(self, UiAction::ToggleSearchBar);
             } else if self.state.current_tab().is_some_and(|t| t.selected_annotation_id.is_some() || t.selected_field_name.is_some()) {
-                dispatch(self, UiAction::SelectAnnotation(None));
-                dispatch(self, UiAction::SelectField(None));
+                dispatch!(self, UiAction::SelectAnnotation(None));
+                dispatch!(self, UiAction::SelectField(None));
             } else if self.state.tool != ToolMode::Select {
-                dispatch(self, UiAction::SetTool(ToolMode::Select));
+                dispatch!(self, UiAction::SetTool(ToolMode::Select));
+            } else if let Some(id) = self.state.toasts.last().map(|t| t.id) {
+                dispatch!(self, UiAction::DismissToast(id));
             }
             cx.stop_propagation();
             return;
@@ -1060,14 +1036,17 @@ impl UnbindPdfApp {
                 "backspace" => {
                     f.palette_query.pop();
                     f.palette_selected = 0;
+                    self.palette_scroll.scroll_to_item(0);
                 }
                 "up" => {
                     let n = palette::filter_commands(&f.palette_query).len();
                     f.palette_selected = f.palette_selected.min(n.saturating_sub(1)).saturating_sub(1);
+                    self.palette_scroll.scroll_to_item(f.palette_selected);
                 }
                 "down" => {
                     let n = palette::filter_commands(&f.palette_query).len();
                     f.palette_selected = (f.palette_selected + 1).min(n.saturating_sub(1));
+                    self.palette_scroll.scroll_to_item(f.palette_selected);
                 }
                 "enter" => {
                     let matches = palette::filter_commands(&f.palette_query);
@@ -1076,14 +1055,15 @@ impl UnbindPdfApp {
                     let sel = f.palette_selected.min(matches.len().saturating_sub(1));
                     if let Some(item) = matches.get(sel) {
                         let action = palette::action_for_command(item.id, &self.state);
-                        dispatch(self, UiAction::CloseModal);
-                        dispatch(self, action);
+                        dispatch!(self, UiAction::CloseModal);
+                        dispatch!(self, action);
                     }
                 }
                 _ => {
                     if let Some(c) = typed {
                         f.palette_query.push_str(&c);
                         f.palette_selected = 0;
+                        self.palette_scroll.scroll_to_item(0);
                     }
                 }
             }
@@ -1105,7 +1085,7 @@ impl UnbindPdfApp {
                 _ => None,
             };
             if let Some(a) = submit {
-                dispatch(self, a);
+                dispatch!(self, a);
                 cx.stop_propagation();
                 return;
             }
@@ -1126,15 +1106,15 @@ impl UnbindPdfApp {
                 }
                 "enter" if !m.shift => {
                     let value = tab.editing_field_buffer.clone();
-                    dispatch(self, UiAction::UpdateFormField { name, value });
+                    dispatch!(self, UiAction::UpdateFormField { name, value });
                 }
                 "enter" => tab.editing_field_buffer.push('\n'),
                 "tab" => {
                     let value = tab.editing_field_buffer.clone();
                     let next = next_text_field(tab, &name, m.shift);
-                    dispatch(self, UiAction::UpdateFormField { name, value });
+                    dispatch!(self, UiAction::UpdateFormField { name, value });
                     if let Some(next) = next {
-                        dispatch(self, UiAction::SelectField(Some(next)));
+                        dispatch!(self, UiAction::SelectField(Some(next)));
                     }
                 }
                 _ => {
@@ -1150,29 +1130,35 @@ impl UnbindPdfApp {
 
         // Search bar input.
         if self.state.modal_form.search_bar_open {
+            let mut edited = false;
             let handled = match key {
                 "backspace" => {
                     self.state.modal_form.search_input.pop();
+                    edited = true;
                     true
                 }
                 "enter" => {
                     let q = self.state.modal_form.search_input.clone();
                     let same = self.state.current_tab().is_some_and(|t| t.search_query == q && !t.search_matches.is_empty());
                     if same {
-                        dispatch(self, if m.shift { UiAction::PrevSearchMatch } else { UiAction::NextSearchMatch });
+                        dispatch!(self, if m.shift { UiAction::PrevSearchMatch } else { UiAction::NextSearchMatch });
                     } else {
-                        dispatch(self, UiAction::RunSearch(q));
+                        dispatch!(self, UiAction::RunSearch(q));
                     }
                     true
                 }
                 _ => match typed {
                     Some(c) => {
                         self.state.modal_form.search_input.push_str(&c);
+                        edited = true;
                         true
                     }
                     None => false,
                 },
             };
+            if edited {
+                self.schedule_search(window, cx);
+            }
             if handled {
                 cx.stop_propagation();
                 cx.notify();
@@ -1215,7 +1201,7 @@ impl UnbindPdfApp {
             _ => None,
         };
         if let Some(a) = action {
-            dispatch(self, a);
+            dispatch!(self, a);
             cx.stop_propagation();
         }
     }
@@ -1264,11 +1250,21 @@ impl Render for UnbindPdfApp {
             body = body.child(inspector::render_inspector(&self.state, dispatch.clone()));
         }
 
+        let accent = theme.accent;
         let mut root = div()
             .id("unbindpdf-root")
             .key_context("UnbindPdf")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
+            // Keep the root focused so menu / key-binding actions always reach it.
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| window.focus(&this.focus_handle, cx)),
+            )
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                this.on_external_drop(paths, cx)
+            }))
+            .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.border_2().border_color(accent))
             .relative()
             .size_full()
             .flex()
@@ -1276,13 +1272,18 @@ impl Render for UnbindPdfApp {
             .bg(theme.bg_app)
             .text_color(theme.text_primary)
             .text_sm()
-            .child(toolbar::render_toolbar(&self.state, dispatch.clone()))
+            .child(toolbar::render_toolbar(&self.state, dispatch.clone(), self.viewport.0))
             .child(toolbar::render_smart_banners(&self.state, dispatch.clone()))
             .child(body);
 
+        root = actions_global::attach(root, cx);
+        if let Some(menu) = toolbar::render_ribbon_menu(&self.state, dispatch.clone(), self.viewport.0) {
+            root = root.child(menu);
+        }
+
         match self.state.active_modal {
             ModalKind::CommandPalette => {
-                root = root.child(palette::render_command_palette(&self.state, dispatch.clone()));
+                root = root.child(palette::render_command_palette(&self.state, dispatch.clone(), &self.palette_scroll));
             }
             ModalKind::ShortcutsHelp => {
                 root = root.child(palette::render_shortcuts_help(&self.state, dispatch.clone()));

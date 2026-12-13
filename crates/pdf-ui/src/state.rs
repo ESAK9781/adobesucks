@@ -506,6 +506,11 @@ pub enum UiAction {
     SetPanelWidth { inspector: bool, width: f32 },
     /// Commit the Info-tab metadata drafts to the document.
     ApplyMetadataDraft,
+    // ---- chrome / app-level (toolbar, palette, menus) ----
+    /// Highlight a command-palette row (mouse hover).
+    PaletteSelect(usize),
+    /// Open / close the ribbon "More" overflow menu.
+    SetRibbonMenu(bool),
 }
 
 /// Every editable single-line text input in the app. Keystrokes are routed to
@@ -569,6 +574,8 @@ pub struct WorkspaceState {
     pub page_menu: Option<(usize, f32, f32)>,
     /// Field name we last auto-focused the inspector value input for.
     pub field_focus_seen: Option<String>,
+    // ---- chrome / app-level ----
+    pub ribbon_menu_open: bool,
 }
 
 pub const PANEL_MIN_WIDTH: f32 = 160.0;
@@ -608,6 +615,7 @@ impl Default for WorkspaceState {
             meta_draft_key: None,
             page_menu: None,
             field_focus_seen: None,
+            ribbon_menu_open: false,
         }
     }
 }
