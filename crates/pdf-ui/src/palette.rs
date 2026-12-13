@@ -456,16 +456,12 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                 .py_1p5()
                 .rounded(px(6.))
                 .bg(if is_selected {
-                    theme.brand_soft
+                    theme.bg_active
                 } else {
                     theme.bg_surface_elevated
                 })
                 .border_b_1()
-                .border_color(if is_selected {
-                    theme.brand_soft
-                } else {
-                    theme.border_subtle
-                })
+                .border_color(theme.border_subtle)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -475,7 +471,7 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                 .cursor_pointer()
                 .hover(move |s| {
                     s.bg(if is_selected {
-                        theme.brand_soft
+                        theme.bg_active
                     } else {
                         theme.bg_hover
                     })
@@ -495,7 +491,7 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                         .bottom(px(3.))
                         .w(px(2.))
                         .rounded(px(1.))
-                        .bg(theme.brand),
+                        .bg(theme.text_secondary),
                 );
             }
 
@@ -507,21 +503,10 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                     .gap(px(8.))
                     .child(
                         div()
-                            .px(px(5.))
-                            .py(px(1.))
-                            .rounded(px(4.))
-                            .bg(if is_selected {
-                                theme.brand_soft
-                            } else {
-                                theme.badge_bg
-                            })
+                            .w(px(52.))
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if is_selected {
-                                theme.brand
-                            } else {
-                                theme.text_muted
-                            })
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_muted)
                             .child(cmd.category),
                     )
                     .child(
@@ -622,10 +607,12 @@ pub fn render_command_palette(state: &WorkspaceState, dispatch: ActionDispatcher
                                         .px(px(5.))
                                         .py(px(1.))
                                         .rounded(px(4.))
-                                        .bg(theme.brand_soft)
+                                        .bg(theme.bg_app)
+                                        .border_1()
+                                        .border_color(theme.border)
                                         .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(theme.brand)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_muted)
                                         .child("⌘K"),
                                 )
                                 .child(
@@ -723,8 +710,8 @@ fn shortcut_section(
                 .border_b_1()
                 .border_color(theme.border_subtle)
                 .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.brand)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_secondary)
                 .child(title),
         );
 
@@ -865,24 +852,10 @@ pub fn render_shortcuts_help(state: &WorkspaceState, dispatch: ActionDispatcher)
                                         .gap(px(1.))
                                         .child(
                                             div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap(px(6.))
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .text_color(theme.brand)
-                                                        .child(APP_NAME),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(theme.text_primary)
-                                                        .child("Keyboard Shortcuts"),
-                                                ),
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child(format!("{APP_NAME} Keyboard Shortcuts")),
                                         )
                                         .child(
                                             div()
