@@ -1,6 +1,7 @@
 pub mod brand;
 pub mod canvas;
 pub mod inspector;
+mod actions_modals;
 pub mod modals;
 pub mod overlays;
 pub mod palette;
@@ -21,7 +22,7 @@ use gpui::{
     App, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, ScrollHandle, TitlebarOptions,
     Window, WindowBounds, WindowOptions, div, px, size,
 };
-use pdf_engine::{FormFieldKind, PdfDocument, PdfRect};
+use pdf_engine::{FormFieldKind, PdfDocument};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -202,6 +203,7 @@ impl UnbindPdfApp {
             this.state.active_tab = 0;
         }
         this.prerender_active(8);
+        this.debug_modal_from_env(cx);
 
         // Watch for subsequent Finder "Open With -> fuckadobe" events while running.
         if !this.launch_opts.background {
@@ -325,9 +327,11 @@ impl UnbindPdfApp {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let detail_len = detail.as_ref().map_or(0, |d| d.len());
         self.state.push_toast(kind, title, detail);
         let id = self.state.next_toast_id - 1;
-        let lifetime = if kind == ToastKind::Error { TOAST_LIFETIME * 2 } else { TOAST_LIFETIME };
+        let long = kind == ToastKind::Error || (kind == ToastKind::Success && detail_len > 40);
+        let lifetime = if long { Duration::from_millis(8000) } else { TOAST_LIFETIME };
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(lifetime).await;
             let _ = this.update(cx, |this, cx| {
@@ -741,40 +745,8 @@ impl UnbindPdfApp {
             }
             UiAction::ExecuteMerge => self.execute_merge(cx),
             UiAction::ExecuteSplit => self.execute_split(cx),
-            UiAction::ExecuteWatermark => {
-                let f = &self.state.modal_form;
-                let opts = pdf_engine::WatermarkOptions {
-                    text: f.watermark_text.clone(),
-                    opacity: f.watermark_opacity.clamp(0.02, 1.0),
-                    font_size: f.watermark_font_size.clamp(6.0, 400.0),
-                    ..Default::default()
-                };
-                if self
-                    .edit_tab("Watermark", cx, |doc| pdf_engine::pages::add_watermark(&mut doc.doc, &opts))
-                    .is_some()
-                {
-                    self.state.active_modal = ModalKind::None;
-                    self.toast(ToastKind::Success, "Watermark added", Some(opts.text), cx);
-                }
-            }
-            UiAction::ExecuteBates => {
-                let f = &self.state.modal_form;
-                let opts = pdf_engine::BatesOptions {
-                    prefix: f.bates_prefix.clone(),
-                    start_number: f.bates_start,
-                    ..Default::default()
-                };
-                let count = self.state.current_tab().map(|t| t.page_infos.len()).unwrap_or(0) as u64;
-                if self
-                    .edit_tab("Bates numbering", cx, |doc| pdf_engine::pages::add_bates_numbers(&mut doc.doc, &opts))
-                    .is_some()
-                {
-                    self.state.active_modal = ModalKind::None;
-                    let first = pdf_engine::pages::bates_label(&opts, 0);
-                    let last = pdf_engine::pages::bates_label(&opts, count.saturating_sub(1));
-                    self.toast(ToastKind::Success, "Bates numbers applied", Some(format!("{first} – {last}")), cx);
-                }
-            }
+            UiAction::ExecuteWatermark => self.execute_watermark(cx),
+            UiAction::ExecuteBates => self.execute_bates(cx),
             UiAction::ExecuteApplyRedactions => {
                 if let Some(n) =
                     self.edit_tab("Apply redactions", cx, |doc| pdf_engine::annotations::apply_redactions(&mut doc.doc))
@@ -787,7 +759,7 @@ impl UnbindPdfApp {
                 }
             }
             UiAction::ExecuteSign => self.execute_sign(cx),
-            UiAction::RefreshCertificates => self.refresh_certificates(cx),
+            UiAction::RefreshCertificates => self.refresh_certificates(cx, false),
 
             // ---- Forms, annotations, metadata --------------------------------
             UiAction::UpdateFormField { name, value } => {
@@ -943,280 +915,38 @@ impl UnbindPdfApp {
                 let submit = match target {
                     TextTarget::SplitRanges => Some(UiAction::ExecuteSplit),
                     TextTarget::WatermarkText => Some(UiAction::ExecuteWatermark),
-                    TextTarget::BatesPrefix => Some(UiAction::ExecuteBates),
+                    TextTarget::BatesPrefix | TextTarget::BatesStart => Some(UiAction::ExecuteBates),
+                    TextTarget::SignPassword | TextTarget::SignReason | TextTarget::SignLocation => {
+                        Some(UiAction::ExecuteSign)
+                    }
+                    TextTarget::ExportPages => Some(UiAction::ExecuteExportImages),
                 };
                 if let Some(a) = submit {
                     self.handle_action(a, window, cx);
                 }
             }
             UiAction::ShowToast(kind, title, detail) => self.toast(kind, title, detail, cx),
-            UiAction::OpenModal(kind) => {
-                if kind == ModalKind::CommandPalette {
-                    self.state.modal_form.palette_query.clear();
-                    self.state.modal_form.palette_selected = 0;
-                }
-                self.state.active_modal = kind.clone();
-                // Focus the modal's primary text input so typing works immediately.
-                self.state.text_focus = match kind {
-                    ModalKind::SplitPages => Some(TextTarget::SplitRanges),
-                    ModalKind::Watermark => Some(TextTarget::WatermarkText),
-                    ModalKind::BatesNumbering => Some(TextTarget::BatesPrefix),
-                    _ => None,
-                };
-            }
+            UiAction::OpenModal(kind) => self.open_modal(kind, cx),
             UiAction::CloseModal => {
                 self.state.active_modal = ModalKind::None;
                 self.state.text_focus = None;
             }
+            // ---- modals area (see actions_modals.rs) ----
+            a @ (UiAction::SetModalSetting(_)
+            | UiAction::ToggleModalFlag(_)
+            | UiAction::SelectCertificate(_)
+            | UiAction::ChooseP12
+            | UiAction::ChooseNukeOutput
+            | UiAction::ChooseSplitDir
+            | UiAction::ChooseExportDir
+            | UiAction::MergeAddFiles
+            | UiAction::MergeMove(..)
+            | UiAction::MergeRemove(_)
+            | UiAction::ExecuteExportImages) => self.handle_modal_action(a, cx),
         }
         // Keep the visible pages rasterized for whatever changed.
         self.prerender_active(1);
         cx.notify();
-    }
-
-    fn execute_nuke(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.state.current_tab() else { return };
-        let opts = self.state.modal_form.nuke_opts.clone();
-        let source = tab.path.clone();
-        let stem = tab_stem(tab);
-        let (mut new_doc, mut report) = match pdf_engine::nuke::nuke_document(&tab.doc, &opts) {
-            Ok(r) => r,
-            Err(e) => return self.error("Nuke failed", e, cx),
-        };
-        // Save `<stem>_nuked.pdf` next to the source (or the explicit output path).
-        let out_path = opts.output_path.clone().or_else(|| {
-            source.as_deref().map(|p| {
-                p.parent().unwrap_or_else(|| Path::new(".")).join(format!("{stem}_nuked.pdf"))
-            })
-        });
-        if let Some(out) = &out_path {
-            // Write the pipeline's bytes verbatim (no lopdf re-serialization).
-            match std::fs::write(out, new_doc.raw_bytes.as_slice()) {
-                Ok(()) => {
-                    new_doc.source_path = Some(out.clone());
-                    report.output_path = Some(out.clone());
-                }
-                Err(e) => self.error(format!("Couldn't write {}", out.display()), e, cx),
-            }
-        }
-        let title = new_doc
-            .source_path
-            .as_deref()
-            .map(file_name)
-            .unwrap_or_else(|| format!("{stem}_nuked.pdf"));
-        self.open_document(new_doc, Some(title));
-        let mut detail = format!(
-            "{} pages rebuilt · {} fields ({} values) restored · {} unsigned + {} signed signatures kept",
-            report.pages_nuked,
-            report.form_fields_restored,
-            report.field_values_restored,
-            report.unsigned_signatures_restored,
-            report.signed_signatures_preserved
-        );
-        if let Some(p) = &report.output_path {
-            detail.push_str(&format!("\nSaved to {}", p.display()));
-        }
-        if !report.warnings.is_empty() {
-            detail.push_str(&format!("\n{} warning(s): {}", report.warnings.len(), report.warnings.join("; ")));
-        }
-        self.toast(ToastKind::Success, "Nuked: clean, unrestricted PDF", Some(detail), cx);
-    }
-
-    fn execute_merge(&mut self, cx: &mut Context<Self>) {
-        let files = self.state.modal_form.merge_files.clone();
-        let mut docs = Vec::new();
-        let mut names = Vec::new();
-        if files.len() < 2
-            && let Some(tab) = self.state.current_tab()
-            && !files.iter().any(|f| Some(f.as_path()) == tab.path.as_deref())
-        {
-            docs.push(tab.doc.doc.clone());
-            names.push(tab.title.clone());
-        }
-        for f in &files {
-            match PdfDocument::open(f) {
-                Ok(d) => {
-                    docs.push(d.doc);
-                    names.push(file_name(f));
-                }
-                Err(e) => return self.error(format!("Couldn't open {}", file_name(f)), e, cx),
-            }
-        }
-        if docs.len() < 2 {
-            self.toast(ToastKind::Warning, "Add at least two PDFs to merge", None, cx);
-            return;
-        }
-        let result = pdf_engine::pages::merge_documents(&docs).and_then(|mut merged| {
-            let mut buf = Vec::new();
-            merged.save_to(&mut buf)?;
-            Ok(buf)
-        });
-        match result {
-            Ok(bytes) => {
-                if let Err(e) = self.open_bytes_as_tab(bytes, "Merged.pdf".into(), None) {
-                    return self.error("Merged PDF is unreadable", e, cx);
-                }
-                self.state.modal_form.merge_files.clear();
-                let pages = self.state.current_tab().map(|t| t.page_infos.len()).unwrap_or(0);
-                self.toast(
-                    ToastKind::Success,
-                    format!("Merged {} documents", names.len()),
-                    Some(format!("{pages} pages · {}", names.join(" + "))),
-                    cx,
-                );
-            }
-            Err(e) => self.error("Merge failed", e, cx),
-        }
-    }
-
-    fn execute_split(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.state.current_tab() else { return };
-        let count = tab.page_infos.len();
-        let ranges = match parse_page_ranges(&self.state.modal_form.split_ranges, count) {
-            Ok(r) => r,
-            Err(e) => return self.error("Invalid page ranges", e, cx),
-        };
-        let stem = tab_stem(tab);
-        let dir = match tab.path.as_deref().and_then(Path::parent) {
-            Some(d) => d.to_path_buf(),
-            None => match rfd::FileDialog::new().set_title("Choose a folder for split parts").pick_folder() {
-                Some(d) => d,
-                None => return,
-            },
-        };
-        let parts = match pdf_engine::pages::split_document(&tab.doc.doc, &ranges) {
-            Ok(p) => p,
-            Err(e) => return self.error("Split failed", e, cx),
-        };
-        let mut written = Vec::new();
-        for (i, mut part) in parts.into_iter().enumerate() {
-            let (a, b) = ranges[i];
-            let path = dir.join(format!("{stem}_p{}-{}.pdf", a + 1, b + 1));
-            if let Err(e) = part.save(&path) {
-                return self.error(format!("Couldn't write {}", path.display()), e, cx);
-            }
-            written.push(path);
-        }
-        self.state.active_modal = ModalKind::None;
-        for p in written.iter().take(4) {
-            self.open_path(p, cx);
-        }
-        self.toast(
-            ToastKind::Success,
-            format!("Split into {} file(s)", written.len()),
-            Some(format!("Saved in {}", dir.display())),
-            cx,
-        );
-    }
-
-    fn execute_sign(&mut self, cx: &mut Context<Self>) {
-        let form = self.state.modal_form.clone();
-        let modal = self.state.active_modal.clone();
-        let Some(tab) = self.state.current_tab_mut() else { return };
-        let (field_name, page_index, rect) = match modal {
-            ModalKind::SignDocument { target_field, target_page, target_rect } => {
-                (target_field, target_page, target_rect)
-            }
-            _ => (None, tab.current_page, PdfRect::new(360.0, 60.0, 560.0, 120.0)),
-        };
-
-        let signer: Result<Box<dyn pdf_sign::PdfSigner>, String> = if !form.sign_p12_path.trim().is_empty() {
-            pdf_sign::Pkcs12Signer::from_file(Path::new(form.sign_p12_path.trim()), &form.sign_password)
-                .map(|s| Box::new(s) as Box<dyn pdf_sign::PdfSigner>)
-                .map_err(|e| e.to_string())
-        } else if let Some(cert) = form.selected_cert_index.and_then(|i| form.discovered_certs.get(i)) {
-            match &cert.source {
-                pdf_sign::CertificateSource::Pkcs11 { module_path, slot_id, key_id_hex, .. } => {
-                    pdf_sign::Pkcs11Signer::from_token(module_path.clone(), *slot_id, key_id_hex, form.sign_password.clone())
-                        .map(|s| Box::new(s) as Box<dyn pdf_sign::PdfSigner>)
-                        .map_err(|e| e.to_string())
-                }
-                pdf_sign::CertificateSource::Pkcs12 { path } => {
-                    pdf_sign::Pkcs12Signer::from_file(Path::new(path), &form.sign_password)
-                        .map(|s| Box::new(s) as Box<dyn pdf_sign::PdfSigner>)
-                        .map_err(|e| e.to_string())
-                }
-                pdf_sign::CertificateSource::MacKeychain { .. } => Err(
-                    "Keychain identities can't sign directly yet — use the token via PKCS#11 or export a .p12".into(),
-                ),
-            }
-        } else {
-            Err("Choose a certificate or a .p12 file first".into())
-        };
-        let signer = match signer {
-            Ok(s) => s,
-            Err(e) => return self.error("Can't sign", e, cx),
-        };
-
-        let appearance = pdf_sign::SignatureAppearance {
-            page_index,
-            rect: rect.to_array(),
-            visible: form.sign_visible,
-            reason: Some(form.sign_reason.clone()).filter(|s| !s.trim().is_empty()),
-            location: Some(form.sign_location.clone()).filter(|s| !s.trim().is_empty()),
-            contact_info: None,
-            field_name,
-        };
-        if let Err(e) = tab.doc.sync_bytes() {
-            return self.error("Can't sign", e, cx);
-        }
-        let signed = match pdf_sign::sign_pdf_bytes(&tab.doc.raw_bytes, signer.as_ref(), &appearance) {
-            Ok(b) => b,
-            Err(e) => return self.error("Signing failed", e, cx),
-        };
-
-        // Signed bytes must be written verbatim: re-serializing would break the ByteRange.
-        let stem = tab_stem(tab);
-        let target = match tab.path.as_deref().and_then(Path::parent) {
-            Some(dir) => Some(dir.join(format!("{stem}_signed.pdf"))),
-            None => rfd::FileDialog::new()
-                .set_title("Save signed PDF")
-                .add_filter("PDF", &["pdf"])
-                .set_file_name(format!("{stem}_signed.pdf"))
-                .save_file(),
-        };
-        let Some(target) = target else {
-            self.toast(ToastKind::Warning, "Signing cancelled", Some("A signed PDF must be saved to keep its signature valid.".into()), cx);
-            return;
-        };
-        if let Err(e) = std::fs::write(&target, &signed) {
-            return self.error(format!("Couldn't write {}", target.display()), e, cx);
-        }
-        let signer_name = signer.subject_cn();
-        self.state.active_modal = ModalKind::None;
-        self.state.modal_form.sign_password.clear();
-        self.open_path(&target, cx);
-        self.toast(
-            ToastKind::Success,
-            format!("Signed by {signer_name}"),
-            Some(format!("Saved to {}", target.display())),
-            cx,
-        );
-    }
-
-    fn refresh_certificates(&mut self, cx: &mut Context<Self>) {
-        let mut certs = Vec::new();
-        let mut errors = Vec::new();
-        for module in pdf_sign::pkcs11::discover_pkcs11_modules() {
-            match pdf_sign::pkcs11::list_pkcs11_certificates(&module) {
-                Ok(c) => certs.extend(c),
-                Err(e) => errors.push(format!("{module}: {e}")),
-            }
-        }
-        match pdf_sign::keychain::list_keychain_identities() {
-            Ok(c) => certs.extend(c),
-            Err(e) => errors.push(format!("Keychain: {e}")),
-        }
-        let n = certs.len();
-        let cards = certs.iter().filter(|c| c.is_cac_or_smartcard).count();
-        self.state.modal_form.discovered_certs = certs;
-        self.state.modal_form.selected_cert_index = if n > 0 { Some(0) } else { None };
-        let detail = if errors.is_empty() { None } else { Some(errors.join("\n")) };
-        if n == 0 {
-            self.toast(ToastKind::Warning, "No signing certificates found", detail, cx);
-        } else {
-            self.toast(ToastKind::Success, format!("Found {n} certificate(s) ({cards} smartcard)"), detail, cx);
-        }
     }
 
     // -----------------------------------------------------------------------
@@ -1236,7 +966,12 @@ impl UnbindPdfApp {
             let cmd = m.platform || m.control;
             let mut handled = true;
             match key {
-                "escape" => self.state.text_focus = None,
+                "escape" => {
+                    self.state.text_focus = None;
+                    if self.state.active_modal != ModalKind::None {
+                        dispatch(self, UiAction::CloseModal);
+                    }
+                }
                 "enter" => dispatch(self, UiAction::SubmitText(target)),
                 "tab" => self.state.text_focus = None,
                 "backspace" if cmd => {
@@ -1280,6 +1015,14 @@ impl UnbindPdfApp {
 
         // Global command shortcuts.
         if m.platform || m.control {
+            // A modal owns the keyboard: don't act on the document behind it.
+            if self.state.active_modal != ModalKind::None
+                && self.state.active_modal != ModalKind::CommandPalette
+                && matches!(key, "o" | "s" | "w" | "z" | "y" | "b" | "i" | "f" | "k" | "p")
+            {
+                cx.stop_propagation();
+                return;
+            }
             let action = match (key, m.shift) {
                 ("o", _) => Some(UiAction::OpenFileDialog),
                 ("s", false) => Some(UiAction::SaveDocument),
@@ -1378,6 +1121,10 @@ impl UnbindPdfApp {
                 ModalKind::Watermark => Some(UiAction::ExecuteWatermark),
                 ModalKind::SplitPages => Some(UiAction::ExecuteSplit),
                 ModalKind::BatesNumbering => Some(UiAction::ExecuteBates),
+                ModalKind::NukeConfirm => Some(UiAction::ExecuteNuke),
+                ModalKind::MergeQueue => Some(UiAction::ExecuteMerge),
+                ModalKind::SignDocument { .. } => Some(UiAction::ExecuteSign),
+                ModalKind::ExportImages => Some(UiAction::ExecuteExportImages),
                 _ => None,
             };
             if let Some(a) = submit {

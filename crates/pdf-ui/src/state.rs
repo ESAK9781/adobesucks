@@ -273,13 +273,12 @@ pub struct ModalFormState {
     pub palette_query: String,
     pub palette_selected: usize,
     pub nuke_opts: NukeOptions,
-    pub merge_files: Vec<PathBuf>,
+    pub merge_entries: Vec<MergeEntry>,
     pub split_ranges: String,
     pub watermark_text: String,
     pub watermark_opacity: f32,
     pub watermark_font_size: f32,
     pub bates_prefix: String,
-    pub bates_start: u64,
     pub sign_p12_path: String,
     pub sign_password: String,
     pub sign_reason: String,
@@ -289,6 +288,47 @@ pub struct ModalFormState {
     pub selected_cert_index: Option<usize>,
     pub search_bar_open: bool,
     pub search_input: String,
+    // ---- modals area ----
+    pub modal_busy: bool,
+    pub split_dir: Option<PathBuf>,
+    pub export_dpi: f32,
+    pub export_jpeg: bool,
+    pub export_pages: String,
+    pub export_dir: Option<PathBuf>,
+    pub watermark_rotation: f32,
+    pub bates_start_text: String,
+    pub bates_digits: usize,
+    pub bates_position: &'static str,
+}
+
+/// One row of the merge queue: an open tab's in-memory bytes and/or a file on disk.
+#[derive(Debug, Clone)]
+pub struct MergeEntry {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub bytes: Option<Arc<Vec<u8>>>,
+}
+
+/// Segmented-control choices in modals.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ModalSetting {
+    NukeDpi(f32),
+    ExportDpi(f32),
+    ExportJpeg(bool),
+    WatermarkOpacity(f32),
+    WatermarkSize(f32),
+    WatermarkRotation(f32),
+    BatesDigits(usize),
+    BatesPosition(&'static str),
+}
+
+/// Checkbox toggles in modals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModalFlag {
+    NukeRestoreFields,
+    NukeRestoreUnsigned,
+    NukePreserveSigned,
+    SignVisible,
 }
 
 impl Default for ModalFormState {
@@ -297,13 +337,12 @@ impl Default for ModalFormState {
             palette_query: String::new(),
             palette_selected: 0,
             nuke_opts: NukeOptions::default(),
-            merge_files: Vec::new(),
-            split_ranges: "1-1".to_string(),
+            merge_entries: Vec::new(),
+            split_ranges: String::new(),
             watermark_text: "CONFIDENTIAL".to_string(),
             watermark_opacity: 0.25,
             watermark_font_size: 48.0,
             bates_prefix: "DOC-".to_string(),
-            bates_start: 1,
             sign_p12_path: String::new(),
             sign_password: String::new(),
             sign_reason: "Approved".to_string(),
@@ -313,6 +352,16 @@ impl Default for ModalFormState {
             selected_cert_index: None,
             search_bar_open: false,
             search_input: String::new(),
+            modal_busy: false,
+            split_dir: None,
+            export_dpi: 150.0,
+            export_jpeg: false,
+            export_pages: String::new(),
+            export_dir: None,
+            watermark_rotation: 45.0,
+            bates_start_text: "1".to_string(),
+            bates_digits: 6,
+            bates_position: "bottom-right",
         }
     }
 }
@@ -389,6 +438,19 @@ pub enum UiAction {
     FocusText(Option<TextTarget>),
     /// Enter pressed inside the focused text input.
     SubmitText(TextTarget),
+
+    // ---- modals area ----
+    SetModalSetting(ModalSetting),
+    ToggleModalFlag(ModalFlag),
+    SelectCertificate(usize),
+    ChooseP12,
+    ChooseNukeOutput,
+    ChooseSplitDir,
+    ChooseExportDir,
+    MergeAddFiles,
+    MergeMove(usize, i32),
+    MergeRemove(usize),
+    ExecuteExportImages,
 }
 
 /// Every editable single-line text input in the app. Keystrokes are routed to
@@ -399,12 +461,18 @@ pub enum TextTarget {
     SplitRanges,
     WatermarkText,
     BatesPrefix,
+    // ---- modals area ----
+    BatesStart,
+    SignPassword,
+    SignReason,
+    SignLocation,
+    ExportPages,
 }
 
 impl TextTarget {
     /// Password-style inputs render masked.
     pub fn is_secret(self) -> bool {
-        false
+        self == TextTarget::SignPassword
     }
 }
 
@@ -468,6 +536,11 @@ impl WorkspaceState {
             TextTarget::SplitRanges => &mut f.split_ranges,
             TextTarget::WatermarkText => &mut f.watermark_text,
             TextTarget::BatesPrefix => &mut f.bates_prefix,
+            TextTarget::BatesStart => &mut f.bates_start_text,
+            TextTarget::SignPassword => &mut f.sign_password,
+            TextTarget::SignReason => &mut f.sign_reason,
+            TextTarget::SignLocation => &mut f.sign_location,
+            TextTarget::ExportPages => &mut f.export_pages,
         })
     }
 
