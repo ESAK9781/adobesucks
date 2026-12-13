@@ -17,6 +17,7 @@ const FF_MULTILINE: u32 = 1 << 12;
 const FF_RADIO: u32 = 1 << 15;
 const FF_PUSHBUTTON: u32 = 1 << 16;
 const FF_COMBO: u32 = 1 << 17;
+const FF_MULTI_SELECT: u32 = 1 << 21;
 
 #[derive(Clone, Default)]
 struct Inherited {
@@ -171,7 +172,13 @@ fn build_field_info(
             .and_then(|v| as_dict_any(resolve(doc, v)))
             .and_then(|vd| dict_get_text(doc, vd, b"Name"))
     } else {
-        inh.v.as_ref().and_then(|v| obj_text(doc, v))
+        inh.v.as_ref().and_then(|v| match resolve(doc, v) {
+            // Multi-select list boxes store /V as an array: joined with newlines.
+            Object::Array(items) => {
+                Some(items.iter().filter_map(|o| obj_text(doc, o)).collect::<Vec<_>>().join("\n"))
+            }
+            _ => obj_text(doc, v),
+        })
     };
 
     let default_value = inh.dv.as_ref().and_then(|v| obj_text(doc, v));
@@ -682,9 +689,17 @@ pub fn set_field_value(doc: &mut Document, field_name: &str, value: &str) -> Pdf
         return set_checkbox(doc, field_name, checked);
     }
 
-    // Update /V on the field dictionary
-    doc.get_dictionary_mut(found.field_id)?
-        .set("V", literal(value));
+    // Update /V on the field dictionary. Multi-select list boxes take newline-separated
+    // values and store an array.
+    let multi_select = kind == FormFieldKind::ListBox && (found.ff & FF_MULTI_SELECT) != 0;
+    if multi_select {
+        let items: Vec<Object> = value.split('\n').filter(|s| !s.is_empty()).map(literal).collect();
+        doc.get_dictionary_mut(found.field_id)?.set("V", Object::Array(items));
+    } else {
+        doc.get_dictionary_mut(found.field_id)?.set("V", literal(value));
+    }
+    let shown_value = if multi_select { value.replace('\n', ", ") } else { value.to_string() };
+    let value = shown_value.as_str();
 
     let multiline = (found.ff & FF_MULTILINE) != 0;
     for wid in found.widget_ids {

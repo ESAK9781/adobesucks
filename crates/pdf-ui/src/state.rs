@@ -593,6 +593,29 @@ pub enum UiAction {
     /// Follow a link annotation.
     FollowLink { page_index: usize, id: String },
     HoverAnnotation(Option<String>),
+    // ---- Canvas popups ----
+    /// Open the option popup of a dropdown / list box; `anchor` is the field's window rect (x, y, w, h).
+    OpenChoicePopup { name: String, anchor: (f32, f32, f32, f32) },
+    /// Choose (or, for multi-select, toggle) the option at this index of the open popup.
+    ChoosePopupOption(usize),
+    CloseChoicePopup,
+}
+
+/// Option popup anchored under a dropdown / list box field.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoicePopup {
+    pub name: String,
+    /// Field rect in window px: (x, y, w, h).
+    pub anchor: (f32, f32, f32, f32),
+    pub options: Vec<String>,
+    /// Currently selected option values (several for multi-select list boxes).
+    pub selected: Vec<String>,
+    /// Keyboard-highlighted row.
+    pub highlight: usize,
+    pub editable: bool,
+    pub multi: bool,
+    /// Typed custom value (editable combo boxes).
+    pub typed: String,
 }
 
 /// Every editable single-line text input in the app. Keystrokes are routed to
@@ -664,6 +687,12 @@ pub struct WorkspaceState {
     pub hover_annotation_id: Option<String>,
     /// A pan drag is in progress (grabbing cursor).
     pub panning: bool,
+    /// Space is held: temporary hand pan over any tool.
+    pub space_pan: bool,
+    /// Open dropdown / list box option popup.
+    pub choice_popup: Option<ChoicePopup>,
+    /// (tab id, page) whose last render failed.
+    pub render_failed: std::collections::HashSet<(String, usize)>,
 }
 
 pub const PANEL_MIN_WIDTH: f32 = 160.0;
@@ -708,6 +737,9 @@ impl Default for WorkspaceState {
             drag_preview: None,
             hover_annotation_id: None,
             panning: false,
+            space_pan: false,
+            choice_popup: None,
+            render_failed: Default::default(),
         }
     }
 }
