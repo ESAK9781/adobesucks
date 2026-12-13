@@ -21,15 +21,15 @@ pub fn open_app<'a>(
     cx: &'a mut TestAppContext,
     file: &str,
     size: Option<(f32, f32)>,
-) -> (Entity<UnbindPdfApp>, &mut VisualTestContext) {
+) -> (Entity<UnbindPdfApp>, &'a mut VisualTestContext) {
     open_app_path(cx, fixture(file), size)
 }
 
-pub fn open_app_path(
-    cx: &mut TestAppContext,
+pub fn open_app_path<'a>(
+    cx: &'a mut TestAppContext,
     path: PathBuf,
     size: Option<(f32, f32)>,
-) -> (Entity<UnbindPdfApp>, &mut VisualTestContext) {
+) -> (Entity<UnbindPdfApp>, &'a mut VisualTestContext) {
     let opts = LaunchOptions { files: vec![path], ..Default::default() };
     let (app, vcx) = cx.add_window_view(move |window, cx| {
         UnbindPdfApp::new(opts, Arc::new(Mutex::new(Vec::new())), window, cx)
