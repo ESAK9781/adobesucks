@@ -5,7 +5,7 @@ use pdf_engine::{
     PdfDocument, PdfRect, PortfolioInfo, SearchMatch, SecurityReport, XfaInfo,
 };
 use pdf_sign::{CertificateInfo, SignatureInspection};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -187,6 +187,17 @@ pub struct DocumentTab {
     /// Undo / Redo stacks.
     pub undo_stack: Vec<UndoEntry>,
     pub redo_stack: Vec<UndoEntry>,
+
+    // ---- panels (sidebar / inspector) ----
+    /// Pages selected in the Pages sidebar (0-based).
+    pub selected_pages: BTreeSet<usize>,
+    /// Anchor page for shift-click range selection.
+    pub page_anchor: Option<usize>,
+    /// Outline nodes (path keys like "0/2") that are collapsed.
+    pub collapsed_outline: HashSet<String>,
+    /// One-shot remap of caches on the next `refresh_derived`: entry `i` is the OLD page
+    /// index whose cached render now lives at page `i` (`None` = invalidate).
+    pub keep_cache_map: Option<Vec<Option<usize>>>,
 }
 
 impl DocumentTab {
@@ -231,6 +242,10 @@ impl DocumentTab {
             dismissed_portfolio_banner: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            selected_pages: BTreeSet::new(),
+            page_anchor: None,
+            collapsed_outline: HashSet::new(),
+            keep_cache_map: None,
         };
         tab.refresh_derived();
         tab
@@ -250,8 +265,33 @@ impl DocumentTab {
         if !self.page_infos.is_empty() && self.current_page >= self.page_infos.len() {
             self.current_page = self.page_infos.len() - 1;
         }
-        self.page_cache.clear();
-        self.thumb_cache.clear();
+        match self.keep_cache_map.take() {
+            Some(map) => self.remap_caches(&map),
+            None => {
+                self.page_cache.clear();
+                self.thumb_cache.clear();
+            }
+        }
+        let n = self.page_infos.len();
+        self.selected_pages.retain(|p| *p < n);
+    }
+
+    /// Rebuild the page/thumbnail caches after a structural page edit instead of dropping them.
+    /// `map[new_index] = Some(old_index)` keeps the old render, `None` invalidates.
+    pub fn remap_caches(&mut self, map: &[Option<usize>]) {
+        let old_pages = std::mem::take(&mut self.page_cache);
+        let old_thumbs = std::mem::take(&mut self.thumb_cache);
+        for (new_idx, old) in map.iter().enumerate() {
+            let Some(old_idx) = old else { continue };
+            if let Some(t) = old_thumbs.get(old_idx) {
+                self.thumb_cache.insert(new_idx, t.clone());
+            }
+            for ((p, bucket), img) in old_pages.iter() {
+                if p == old_idx {
+                    self.page_cache.insert((new_idx, *bucket), img.clone());
+                }
+            }
+        }
     }
 
     /// Push the current document bytes onto the undo stack before mutating.
@@ -389,6 +429,22 @@ pub enum UiAction {
     FocusText(Option<TextTarget>),
     /// Enter pressed inside the focused text input.
     SubmitText(TextTarget),
+
+    // ---- panels (sidebar / inspector) ----
+    /// Click on a page thumbnail; `extend` = shift (range), `toggle` = cmd/ctrl.
+    SelectPage { page: usize, extend: bool, toggle: bool },
+    OpenPageMenu { page: usize, x: f32, y: f32 },
+    ClosePageMenu,
+    RotateSelectedPages(i32),
+    DeleteSelectedPages,
+    ExtractSelectedPages,
+    SaveAttachment(String),
+    OpenAttachment(String),
+    UpdateAnnotationStyle { page_index: usize, id: String, color: [f32; 3], opacity: f32 },
+    ToggleOutlineNode(String),
+    SetPanelWidth { inspector: bool, width: f32 },
+    /// Commit the Info-tab metadata drafts to the document.
+    ApplyMetadataDraft,
 }
 
 /// Every editable single-line text input in the app. Keystrokes are routed to
@@ -399,6 +455,13 @@ pub enum TextTarget {
     SplitRanges,
     WatermarkText,
     BatesPrefix,
+    // panels
+    MetaTitle,
+    MetaAuthor,
+    MetaSubject,
+    MetaKeywords,
+    /// Value of the selected form field (backed by the tab's `editing_field_buffer`).
+    InspectorFieldValue,
 }
 
 impl TextTarget {
@@ -427,7 +490,22 @@ pub struct WorkspaceState {
     pub active_color: [f32; 3],
     /// Text input that currently receives typed characters.
     pub text_focus: Option<TextTarget>,
+
+    // ---- panels (sidebar / inspector) ----
+    pub sidebar_width: f32,
+    pub inspector_width: f32,
+    /// Info-tab metadata drafts [title, author, subject, keywords].
+    pub meta_draft: [String; 4],
+    /// (tab id, document bytes pointer) the drafts were loaded from.
+    pub meta_draft_key: Option<(String, usize)>,
+    /// Open page context menu: (page index, window x, window y).
+    pub page_menu: Option<(usize, f32, f32)>,
+    /// Field name we last auto-focused the inspector value input for.
+    pub field_focus_seen: Option<String>,
 }
+
+pub const PANEL_MIN_WIDTH: f32 = 160.0;
+pub const PANEL_MAX_WIDTH: f32 = 400.0;
 
 impl Default for WorkspaceState {
     fn default() -> Self {
@@ -439,8 +517,17 @@ impl Default for WorkspaceState {
             reading_mode: ReadingMode::Normal,
             left_sidebar_open: true,
             right_inspector_open: true,
-            sidebar_tab: SidebarTab::Thumbnails,
-            inspector_tab: InspectorTab::Properties,
+            sidebar_tab: match std::env::var("FUCKADOBE_DEBUG_SIDEBAR").as_deref() {
+                Ok("outline") => SidebarTab::Outline,
+                Ok("files") => SidebarTab::Attachments,
+                Ok("locks") => SidebarTab::SecurityAndSignatures,
+                _ => SidebarTab::Thumbnails,
+            },
+            inspector_tab: match std::env::var("FUCKADOBE_DEBUG_INSPECTOR").as_deref() {
+                Ok("forms") => InspectorTab::FormFields,
+                Ok("info") => InspectorTab::Metadata,
+                _ => InspectorTab::Properties,
+            },
             active_modal: ModalKind::None,
             modal_form: ModalFormState::default(),
             toasts: Vec::new(),
@@ -448,6 +535,12 @@ impl Default for WorkspaceState {
             recent_files: Vec::new(),
             active_color: [1.0, 0.88, 0.25], // warm highlight yellow
             text_focus: None,
+            sidebar_width: 220.0,
+            inspector_width: 248.0,
+            meta_draft: Default::default(),
+            meta_draft_key: None,
+            page_menu: None,
+            field_focus_seen: None,
         }
     }
 }
@@ -463,11 +556,22 @@ impl WorkspaceState {
 
     /// Backing string for a text input.
     pub fn text_buffer_mut(&mut self, target: TextTarget) -> Option<&mut String> {
+        match target {
+            TextTarget::MetaTitle => return Some(&mut self.meta_draft[0]),
+            TextTarget::MetaAuthor => return Some(&mut self.meta_draft[1]),
+            TextTarget::MetaSubject => return Some(&mut self.meta_draft[2]),
+            TextTarget::MetaKeywords => return Some(&mut self.meta_draft[3]),
+            TextTarget::InspectorFieldValue => {
+                return self.current_tab_mut().map(|t| &mut t.editing_field_buffer);
+            }
+            _ => {}
+        }
         let f = &mut self.modal_form;
         Some(match target {
             TextTarget::SplitRanges => &mut f.split_ranges,
             TextTarget::WatermarkText => &mut f.watermark_text,
             TextTarget::BatesPrefix => &mut f.bates_prefix,
+            _ => return None,
         })
     }
 

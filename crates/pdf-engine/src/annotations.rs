@@ -655,3 +655,57 @@ mod tests {
         assert_eq!(&rendered.rgba[idx..idx + 4], &[0, 0, 0, 255]);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Style editing (inspector: color / opacity)
+// ---------------------------------------------------------------------------
+
+/// Change the color (`/C`) and opacity (`/CA`) of an annotation and regenerate its
+/// appearance stream. Returns `Ok(false)` if the annotation was not found.
+pub fn update_annotation_style(
+    doc: &mut Document,
+    page_index: usize,
+    annot_id: &str,
+    color: [f32; 3],
+    opacity: f32,
+) -> PdfResult<bool> {
+    let page_id = page_id_at(doc, page_index)?;
+    let entries = page_annots(doc, page_id);
+    let mut target: Option<ObjectId> = None;
+    for (i, entry) in entries.iter().enumerate() {
+        let Object::Reference(oid) = entry else { continue };
+        let matches = as_dict_any(resolve(doc, entry))
+            .map(|d| {
+                dict_get_text(doc, d, b"NM")
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| fallback_annot_id(entry, i))
+                    == annot_id
+            })
+            .unwrap_or(false);
+        if matches {
+            target = Some(*oid);
+            break;
+        }
+    }
+    let Some(oid) = target else { return Ok(false) };
+
+    let color = color.map(|c| c.clamp(0.0, 1.0));
+    let opacity = opacity.clamp(0.0, 1.0);
+    let info = extract_annotations(doc, Some(page_index)).into_iter().find(|a| a.id == annot_id);
+    let new_ap = info.and_then(|mut info| {
+        info.color = color;
+        info.opacity = opacity;
+        build_annot_appearance(doc, &info)
+    });
+
+    let dict = doc.get_dictionary_mut(oid)?;
+    dict.set("C", real_array(&color));
+    dict.set("CA", opacity);
+    dict.set("M", literal(&pdf_date_now()));
+    if let Some(ap_id) = new_ap {
+        let mut ap = Dictionary::new();
+        ap.set("N", Object::Reference(ap_id));
+        dict.set("AP", Object::Dictionary(ap));
+    }
+    Ok(true)
+}
