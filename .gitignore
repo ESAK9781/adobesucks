@@ -3,3 +3,5 @@
 *.pdb
 .DS_Store
 /tmp_artifacts
+/web/pkg
+/.claude

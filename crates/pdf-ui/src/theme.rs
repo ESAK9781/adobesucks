@@ -1,6 +1,6 @@
 use gpui::{Hsla, rgb, rgba};
 
-/// Visual theme tokens for fuckadobe — restrained neutral graphite (Dark) & paper (Light).
+/// Visual theme tokens for adobesucks — restrained neutral graphite (Dark) & paper (Light).
 /// Color is intentionally muted and reserved strictly for genuine status/destructive cues.
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {

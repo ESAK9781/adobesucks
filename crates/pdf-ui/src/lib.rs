@@ -89,7 +89,7 @@ fn parse_file_url(url: &str) -> Option<PathBuf> {
     Some(PathBuf::from(path_str))
 }
 
-/// Launch the fuckadobe desktop app. Blocks until the app quits.
+/// Launch the adobesucks desktop app. Blocks until the app quits.
 pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
     let app = gpui_platform::application();
     // On macOS GPUI applies its own activation policy before the run loop and again in
@@ -99,7 +99,7 @@ pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     let app = if opts.background { app.with_windowing(gpui::WindowingRequest::Headless) } else { app };
 
-    // Capture macOS Finder "Open With -> fuckadobe" / double-click file URLs both on cold
+    // Capture macOS Finder "Open With -> adobesucks" / double-click file URLs both on cold
     // launch and while the app is already running.
     let pending_urls: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
     {
@@ -142,7 +142,7 @@ pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
             if background {
                 platform::order_windows_background();
             }
-            cx.new(|cx| UnbindPdfApp::new(launch, pending_urls, window, cx))
+            cx.new(|cx| AdobeSucksApp::new(launch, pending_urls, window, cx))
         })
         .detach_and_log_err(cx);
 
@@ -156,7 +156,7 @@ pub fn run_app(opts: LaunchOptions) -> anyhow::Result<()> {
 }
 
 /// Root GPUI view: owns the workspace state and routes every `UiAction`.
-pub struct UnbindPdfApp {
+pub struct AdobeSucksApp {
     pub state: WorkspaceState,
     focus_handle: FocusHandle,
     launch_opts: LaunchOptions,
@@ -177,13 +177,13 @@ pub struct UnbindPdfApp {
     canvas_rt: actions_canvas::CanvasRuntime,
 }
 
-impl Focusable for UnbindPdfApp {
+impl Focusable for AdobeSucksApp {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
 
-impl UnbindPdfApp {
+impl AdobeSucksApp {
     pub fn new(
         launch_opts: LaunchOptions,
         pending_urls: Arc<Mutex<Vec<PathBuf>>>,
@@ -234,7 +234,7 @@ impl UnbindPdfApp {
         this.prerender_active(cx);
         this.debug_modal_from_env(cx);
 
-        // Watch for subsequent Finder "Open With -> fuckadobe" events while running.
+        // Watch for subsequent Finder "Open With -> adobesucks" events while running.
         if !this.launch_opts.background {
             let pending = pending_urls.clone();
             cx.spawn(async move |this, cx| {
@@ -546,7 +546,7 @@ impl UnbindPdfApp {
                     "locked" => (fixtures::make_locked_pdf(), "Sample – Locked.pdf"),
                     "xfa" => (fixtures::make_xfa_pdf(), "Sample – XFA Form.pdf"),
                     "portfolio" => (fixtures::make_portfolio_pdf(), "Sample – Portfolio.pdf"),
-                    _ => (fixtures::make_simple_pdf("fuckadobe Sample", 4), "Sample – Document.pdf"),
+                    _ => (fixtures::make_simple_pdf("adobesucks Sample", 4), "Sample – Document.pdf"),
                 };
                 match bytes.map_err(anyhow::Error::from).and_then(|b| self.open_bytes_as_tab(b, title.into(), None)) {
                     Ok(()) => self.toast(ToastKind::Info, format!("Opened {title}"), None, cx),
@@ -1169,7 +1169,7 @@ impl UnbindPdfApp {
     }
 }
 
-impl Render for UnbindPdfApp {
+impl Render for AdobeSucksApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_panels();
         self.scale_factor = window.scale_factor();
@@ -1232,8 +1232,8 @@ impl Render for UnbindPdfApp {
 
         let accent = theme.accent;
         let mut root = div()
-            .id("unbindpdf-root")
-            .key_context("UnbindPdf")
+            .id("adobesucks-root")
+            .key_context("AdobeSucks")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, window, cx| {

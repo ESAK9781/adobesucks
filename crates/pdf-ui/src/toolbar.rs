@@ -231,7 +231,7 @@ fn render_brand_mark(theme: &Theme) -> AnyElement {
                 .whitespace_nowrap()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_primary)
-                .child("fuckadobe"),
+                .child(crate::brand::APP_NAME),
         )
         .into_any_element()
 }

@@ -5,11 +5,11 @@ use crate::dialogs::DialogExt;
 use crate::state::{
     DocumentTab, TextTarget, ToastKind, UiAction, WorkspaceState, PANEL_MAX_WIDTH, PANEL_MIN_WIDTH,
 };
-use crate::UnbindPdfApp;
+use crate::AdobeSucksApp;
 use gpui::{Context, Window};
 use std::sync::Arc;
 
-impl UnbindPdfApp {
+impl AdobeSucksApp {
     /// Cheap per-frame housekeeping for panel state (called at the start of `render`).
     pub(crate) fn sync_panels(&mut self) {
         let st = &mut self.state;

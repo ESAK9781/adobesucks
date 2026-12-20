@@ -1,10 +1,10 @@
 [package]
-name = "fuckadobe"
+name = "adobesucks"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "fuckadobe"
+name = "adobesucks"
 path = "src/main.rs"
 
 [dependencies]

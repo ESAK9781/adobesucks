@@ -1,6 +1,6 @@
 #![allow(dead_code, clippy::needless_lifetimes)]
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use pdf_ui::{LaunchOptions, UnbindPdfApp};
+use pdf_ui::{LaunchOptions, AdobeSucksApp};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -9,7 +9,7 @@ pub fn fixture(name: &str) -> PathBuf {
     // Generated once per test process: parallel tests must not rewrite files being read.
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let dir = DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("fuckadobe_ui_tests_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("adobesucks_ui_tests_{}", std::process::id()));
         pdf_engine::fixtures::write_all_fixtures(&dir).expect("fixtures");
         dir
     });
@@ -21,7 +21,7 @@ pub fn open_app<'a>(
     cx: &'a mut TestAppContext,
     file: &str,
     size: Option<(f32, f32)>,
-) -> (Entity<UnbindPdfApp>, &'a mut VisualTestContext) {
+) -> (Entity<AdobeSucksApp>, &'a mut VisualTestContext) {
     open_app_path(cx, fixture(file), size)
 }
 
@@ -29,10 +29,10 @@ pub fn open_app_path<'a>(
     cx: &'a mut TestAppContext,
     path: PathBuf,
     size: Option<(f32, f32)>,
-) -> (Entity<UnbindPdfApp>, &'a mut VisualTestContext) {
+) -> (Entity<AdobeSucksApp>, &'a mut VisualTestContext) {
     let opts = LaunchOptions { files: vec![path], ..Default::default() };
     let (app, vcx) = cx.add_window_view(move |window, cx| {
-        UnbindPdfApp::new(opts, Arc::new(Mutex::new(Vec::new())), window, cx)
+        AdobeSucksApp::new(opts, Arc::new(Mutex::new(Vec::new())), window, cx)
     });
     if let Some((w, h)) = size {
         vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
@@ -72,7 +72,7 @@ pub fn text_pdf(name: &str, rotate: i64, lines: &[&str]) -> PathBuf {
     );
     let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", cat);
-    let path = std::env::temp_dir().join(format!("fuckadobe_{}_{}.pdf", name, std::process::id()));
+    let path = std::env::temp_dir().join(format!("adobesucks_{}_{}.pdf", name, std::process::id()));
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).unwrap();
     std::fs::write(&path, bytes).unwrap();

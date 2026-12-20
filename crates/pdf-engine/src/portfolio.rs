@@ -589,7 +589,7 @@ mod tests {
     fn extracts_embedded_file() {
         let doc = portfolio();
         let notes = extract_embedded_file(&doc, "notes.txt").unwrap();
-        assert!(String::from_utf8(notes).unwrap().starts_with("UnbindPDF Portfolio Notes"));
+        assert!(String::from_utf8(notes).unwrap().starts_with("adobesucks Portfolio Notes"));
         let pdf = extract_embedded_file(&doc, "01_project_brief.pdf").unwrap();
         assert!(pdf.starts_with(b"%PDF-"));
         assert!(matches!(extract_embedded_file(&doc, "missing.bin"), Err(PdfError::Portfolio(_))));
@@ -612,7 +612,7 @@ mod tests {
             vec![("01_project_brief.pdf", Some(0)), ("02_technical_appendix.pdf", Some(2)), ("notes.txt", Some(4))]
         );
         let text = crate::text::extract_page_text(&out, 4).unwrap();
-        assert!(text.contains("UnbindPDF Portfolio Notes"), "{text}");
+        assert!(text.contains("adobesucks Portfolio Notes"), "{text}");
     }
 
     #[test]

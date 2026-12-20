@@ -3,7 +3,7 @@
 //! click selects a word, triple click a line. Presses far from any text fall back to an area
 //! drag (which selects the characters inside the box, or a plain box on scanned pages).
 
-use crate::UnbindPdfApp;
+use crate::AdobeSucksApp;
 use crate::overlays::{self, PageGeom};
 use crate::state::{DragPreview, ToolMode};
 use gpui::Context;
@@ -77,7 +77,7 @@ pub(crate) fn display_polys(geom: &PageGeom, quads: &[[f32; 8]]) -> Vec<[(f32, f
         .collect()
 }
 
-impl UnbindPdfApp {
+impl AdobeSucksApp {
     pub(crate) fn page_geom(&self, page: usize) -> Option<PageGeom> {
         let tab = self.state.current_tab()?;
         let info = tab.page_infos.get(page).cloned()?;
@@ -144,7 +144,7 @@ impl UnbindPdfApp {
     }
 }
 
-impl UnbindPdfApp {
+impl AdobeSucksApp {
     /// Page geometry for the active tab (interaction tests).
     #[doc(hidden)]
     pub fn page_geom_for_test(&self, page: usize) -> Option<PageGeom> {

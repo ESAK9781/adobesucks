@@ -4,7 +4,7 @@ use crate::dialogs::DialogExt;
 use crate::state::{
     MergeEntry, ModalFlag, ModalKind, ModalSetting, TextTarget, ToastKind, UiAction,
 };
-use crate::{UnbindPdfApp, file_name, parse_page_ranges, tab_stem};
+use crate::{AdobeSucksApp, file_name, parse_page_ranges, tab_stem};
 use gpui::Context;
 use pdf_engine::{PdfDocument, PdfRect};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ fn home_dir() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
-impl UnbindPdfApp {
+impl AdobeSucksApp {
     pub(crate) fn open_modal(&mut self, kind: ModalKind, cx: &mut Context<Self>) {
         if kind == ModalKind::CommandPalette {
             self.state.modal_form.palette_query.clear();
@@ -82,9 +82,9 @@ impl UnbindPdfApp {
         self.state.text_focus = focus;
     }
 
-    /// Debug aid: `FUCKADOBE_DEBUG_MODAL=merge|nuke|split|sign|watermark|bates|export` opens a modal at launch.
+    /// Debug aid: `ADOBESUCKS_DEBUG_MODAL=merge|nuke|split|sign|watermark|bates|export` opens a modal at launch.
     pub(crate) fn debug_modal_from_env(&mut self, cx: &mut Context<Self>) {
-        let Ok(name) = std::env::var("FUCKADOBE_DEBUG_MODAL") else { return };
+        let Ok(name) = std::env::var("ADOBESUCKS_DEBUG_MODAL") else { return };
         let kind = match name.as_str() {
             "merge" => ModalKind::MergeQueue,
             "nuke" => ModalKind::NukeConfirm,

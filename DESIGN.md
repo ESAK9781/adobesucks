@@ -1,4 +1,4 @@
-# UnbindPDF — Lightweight Rust GPUI PDF Editor & Power Tool
+# adobesucks — Lightweight Rust GPUI PDF Editor & Power Tool
 
 > A fast, native, zero-bloat Rust + GPUI desktop PDF viewer, editor, and Adobe-restriction destroyer.
 
@@ -6,7 +6,7 @@
 
 ## 1. Vision & Philosophy
 
-Adobe Acrobat is bloated, slow, subscription-locked, and enforces artificial restrictions (post-signature locks, XFA-only XML wrappers, nested PDF Portfolios, usage-rights DRM). **UnbindPDF** is a lightweight, GPU-accelerated desktop app built in pure Rust (`gpui` + `hayro` + `lopdf` + `pdf-writer`) that:
+Adobe Acrobat is bloated, slow, subscription-locked, and enforces artificial restrictions (post-signature locks, XFA-only XML wrappers, nested PDF Portfolios, usage-rights DRM). **adobesucks** is a lightweight, GPU-accelerated desktop app built in pure Rust (`gpui` + `hayro` + `lopdf` + `pdf-writer`) that:
 
 1. **Feels immediately familiar to Acrobat users** (thumbnail rail, top compact tool ribbon, right properties inspector, `Cmd+F` search, `Cmd+S` save, `Cmd+Shift+P` / `Cmd+K` command palette).
 2. **Minimizes keypresses** — single-key tool switching (`V` select, `H` highlight, `T` text, `N` note, `S` sign, `R` redact, `P` hand/pan, `Z` zoom), fuzzy Command Palette (`Cmd+K`), smart contextual banners (auto-detects XFA, Portfolios, and Security Locks on open and offers 1-click fix), and quick action pills.
@@ -23,7 +23,7 @@ Adobe Acrobat is bloated, slow, subscription-locked, and enforces artificial res
 ## 2. Workspace Architecture
 
 ```
-fuckadobe/
+adobesucks/
 ├── Cargo.toml                  # Workspace manifest
 ├── DESIGN.md                   # This document
 ├── crates/

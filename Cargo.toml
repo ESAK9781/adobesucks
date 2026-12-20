@@ -5,6 +5,7 @@ members = [
     "crates/pdf-sign",
     "crates/pdf-ui",
     "crates/app",
+    "crates/pdf-wasm",
 ]
 
 [workspace.package]

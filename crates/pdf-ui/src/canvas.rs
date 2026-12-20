@@ -811,7 +811,7 @@ fn render_welcome(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElem
                                 .text_lg()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
-                                .child("fuckadobe"),
+                                .child(crate::brand::APP_NAME),
                         ),
                 )
                 .child(

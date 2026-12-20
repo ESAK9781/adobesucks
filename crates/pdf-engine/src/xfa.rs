@@ -1239,7 +1239,7 @@ fn write_pdf(pages: &[Vec<Item>], geo: &PageGeometry, title: Option<&str>) -> Ve
         if let Some(t) = title {
             info.title(pdf_writer::TextStr(t));
         }
-        info.producer(pdf_writer::TextStr("UnbindPDF XFA converter"));
+        info.producer(pdf_writer::TextStr("adobesucks XFA converter"));
     }
     for (i, items) in pages.iter().enumerate() {
         let mut page = pdf.page(page_refs[i]);

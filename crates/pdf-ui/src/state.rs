@@ -655,7 +655,7 @@ impl TextTarget {
     }
 }
 
-/// Root shared state of the UnbindPDF desktop application.
+/// Root shared state of the adobesucks desktop application.
 pub struct WorkspaceState {
     /// Scroll position of the page-thumbnail list (drives its hover scrollbar).
     pub thumbs_scroll: gpui::ScrollHandle,
@@ -720,13 +720,13 @@ impl Default for WorkspaceState {
             reading_mode: ReadingMode::Normal,
             left_sidebar_open: true,
             right_inspector_open: true,
-            sidebar_tab: match std::env::var("FUCKADOBE_DEBUG_SIDEBAR").as_deref() {
+            sidebar_tab: match std::env::var("ADOBESUCKS_DEBUG_SIDEBAR").as_deref() {
                 Ok("outline") => SidebarTab::Outline,
                 Ok("files") => SidebarTab::Attachments,
                 Ok("locks") => SidebarTab::SecurityAndSignatures,
                 _ => SidebarTab::Thumbnails,
             },
-            inspector_tab: match std::env::var("FUCKADOBE_DEBUG_INSPECTOR").as_deref() {
+            inspector_tab: match std::env::var("ADOBESUCKS_DEBUG_INSPECTOR").as_deref() {
                 Ok("forms") => InspectorTab::FormFields,
                 Ok("info") => InspectorTab::Metadata,
                 _ => InspectorTab::Properties,

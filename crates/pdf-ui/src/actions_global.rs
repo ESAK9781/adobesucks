@@ -1,7 +1,7 @@
 //! App-level plumbing: native menu bar, key bindings, drag & drop, tab-close / quit guards and
 //! debounced search. Every shortcut shown anywhere in the UI comes from [`SHORTCUTS`].
 
-use crate::UnbindPdfApp;
+use crate::AdobeSucksApp;
 use crate::state::{ModalKind, ToastKind, UiAction};
 use gpui::{
     App, Context, ExternalPaths, KeyBinding, Menu, MenuItem, PromptButton, PromptLevel, Window,
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 actions!(
-    fuckadobe,
+    adobesucks,
     [
         AboutApp,
         QuitApp,
@@ -211,11 +211,11 @@ pub fn install(cx: &mut App) {
 }
 
 /// Attach every menu / key-binding action handler to the root element.
-pub(crate) fn attach(mut root: Stateful<Div>, cx: &mut Context<UnbindPdfApp>) -> Stateful<Div> {
+pub(crate) fn attach(mut root: Stateful<Div>, cx: &mut Context<AdobeSucksApp>) -> Stateful<Div> {
     macro_rules! wire {
         ( $( $act:ty => |$this:ident, $window:ident, $cx:ident| $body:expr ),* $(,)? ) => {
             $( root = root.on_action(cx.listener(
-                |$this, _: &$act, $window: &mut Window, $cx: &mut Context<UnbindPdfApp>| {
+                |$this, _: &$act, $window: &mut Window, $cx: &mut Context<AdobeSucksApp>| {
                     // A dialog owns the keyboard: menu/shortcut actions must not act on the
                     // document behind it (Quit / Minimize still work).
                     let name = std::any::type_name::<$act>();
@@ -295,7 +295,7 @@ pub(crate) fn attach(mut root: Stateful<Div>, cx: &mut Context<UnbindPdfApp>) ->
     root
 }
 
-impl UnbindPdfApp {
+impl AdobeSucksApp {
     /// ⌘1–⌘8 select that tab; ⌘9 (`usize::MAX`) selects the last tab.
     fn go_tab(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let n = self.state.tabs.len();

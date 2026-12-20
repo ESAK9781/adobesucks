@@ -3,7 +3,7 @@
 use gpui::TestAppContext;
 use pdf_sign::{CertificateInfo, CertificateSource};
 use pdf_ui::state::{ModalKind, TextTarget, UiAction};
-use pdf_ui::{LaunchOptions, UnbindPdfApp};
+use pdf_ui::{LaunchOptions, AdobeSucksApp};
 use std::sync::{Arc, Mutex};
 
 fn fake_cert(cn: &str, source: CertificateSource) -> CertificateInfo {
@@ -24,7 +24,7 @@ fn sign_modal_select_cert_and_type_pin(cx: &mut TestAppContext) {
     std::fs::write(&pdf, pdf_engine::fixtures::make_simple_pdf("T", 1).unwrap()).unwrap();
     let opts = LaunchOptions { files: vec![pdf.clone()], background: true, ..Default::default() };
     let (app, cx) = cx.add_window_view(|window, cx| {
-        UnbindPdfApp::new(opts, Arc::new(Mutex::new(Vec::new())), window, cx)
+        AdobeSucksApp::new(opts, Arc::new(Mutex::new(Vec::new())), window, cx)
     });
 
     app.update_in(cx, |app, window, cx| {

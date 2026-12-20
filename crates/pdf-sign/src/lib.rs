@@ -148,7 +148,7 @@ mod tests {
 
         let content = Stream::new(
             Dictionary::new(),
-            b"BT /F1 12 Tf 72 720 Td (Hello UnbindPDF Signature Test) Tj ET".to_vec(),
+            b"BT /F1 12 Tf 72 720 Td (Hello adobesucks Signature Test) Tj ET".to_vec(),
         );
         let content_id = doc.add_object(content);
 
@@ -239,7 +239,7 @@ mod tests {
         let mut params = CertificateParams::new(vec!["localhost".to_string()]).expect("params");
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, cn);
-        dn.push(DnType::OrganizationName, "UnbindPDF Test Org");
+        dn.push(DnType::OrganizationName, "adobesucks Test Org");
         params.distinguished_name = dn;
         let cert = params.self_signed(&key_pair).expect("self_signed cert");
 
@@ -256,7 +256,7 @@ mod tests {
         let mut params = CertificateParams::new(vec!["localhost".to_string()]).expect("params");
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, cn);
-        dn.push(DnType::OrganizationName, "UnbindPDF ECDSA Org");
+        dn.push(DnType::OrganizationName, "adobesucks ECDSA Org");
         params.distinguished_name = dn;
         let cert = params.self_signed(&key_pair).expect("self_signed cert");
 
@@ -354,7 +354,7 @@ mod tests {
 
         // Tamper with a byte inside the signed PDF content stream (well before /Contents)
         let mut tampered_pdf = signed_pdf.clone();
-        let needle = b"Hello UnbindPDF";
+        let needle = b"Hello adobesucks";
         let pos = tampered_pdf
             .windows(needle.len())
             .position(|w| w == needle)
@@ -414,7 +414,7 @@ mod tests {
         let p12_bytes = ks.writer("secret123").write().expect("write p12");
 
         // Write to a temporary file to test load_pkcs12_info
-        let tmp_path = std::env::temp_dir().join("unbindpdf_test_signer.p12");
+        let tmp_path = std::env::temp_dir().join("adobesucks_test_signer.p12");
         std::fs::write(&tmp_path, &p12_bytes).expect("write temp p12");
 
         let info = pkcs12::load_pkcs12_info(&tmp_path, "secret123").expect("load p12 info");

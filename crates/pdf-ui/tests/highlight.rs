@@ -2,7 +2,7 @@ mod common;
 use gpui::{Entity, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point, px};
 use pdf_engine::PdfRect;
 use pdf_engine::textsel::{PageText, quad_bounds};
-use pdf_ui::UnbindPdfApp;
+use pdf_ui::AdobeSucksApp;
 use pdf_ui::overlays::last_page_origin;
 use pdf_ui::state::{ToolMode, UiAction};
 
@@ -18,7 +18,7 @@ fn settle(vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
-fn setup<'a>(cx: &'a mut TestAppContext, name: &str, rotate: i64, zoom: f32, tool: ToolMode) -> (Entity<UnbindPdfApp>, &'a mut VisualTestContext) {
+fn setup<'a>(cx: &'a mut TestAppContext, name: &str, rotate: i64, zoom: f32, tool: ToolMode) -> (Entity<AdobeSucksApp>, &'a mut VisualTestContext) {
     let (app, vcx) = common::open_app_path(cx, common::text_pdf(name, rotate, &LINES), WIN);
     app.update_in(vcx, |a, w, cx| {
         a.state.current_tab_mut().unwrap().zoom = zoom;
@@ -28,7 +28,7 @@ fn setup<'a>(cx: &'a mut TestAppContext, name: &str, rotate: i64, zoom: f32, too
     (app, vcx)
 }
 
-fn text(app: &Entity<UnbindPdfApp>, vcx: &mut VisualTestContext) -> PageText {
+fn text(app: &Entity<AdobeSucksApp>, vcx: &mut VisualTestContext) -> PageText {
     app.read_with(vcx, |a, _| PageText::build(&a.state.current_tab().unwrap().doc.doc, 0))
 }
 
@@ -41,7 +41,7 @@ fn span(t: &PageText, needle: &str) -> (usize, usize) {
 }
 
 /// Window position of a PDF point.
-fn win_pt(app: &Entity<UnbindPdfApp>, vcx: &mut VisualTestContext, x: f32, y: f32) -> gpui::Point<gpui::Pixels> {
+fn win_pt(app: &Entity<AdobeSucksApp>, vcx: &mut VisualTestContext, x: f32, y: f32) -> gpui::Point<gpui::Pixels> {
     app.read_with(vcx, |a, _| {
         let g = a.page_geom_for_test(0).unwrap();
         let o = last_page_origin(0).expect("painted");
@@ -51,7 +51,7 @@ fn win_pt(app: &Entity<UnbindPdfApp>, vcx: &mut VisualTestContext, x: f32, y: f3
 }
 
 /// Left-half point of char `i` / right-half point of char `i` (caret before / after it).
-fn char_pt(app: &Entity<UnbindPdfApp>, vcx: &mut VisualTestContext, t: &PageText, i: usize, frac: f32) -> gpui::Point<gpui::Pixels> {
+fn char_pt(app: &Entity<AdobeSucksApp>, vcx: &mut VisualTestContext, t: &PageText, i: usize, frac: f32) -> gpui::Point<gpui::Pixels> {
     let c = &t.chars[i];
     let x = c.rect.x1 + c.rect.width() * frac;
     let y = (c.rect.y1 + c.rect.y2) / 2.0;
@@ -67,7 +67,7 @@ fn drag(vcx: &mut VisualTestContext, a: gpui::Point<gpui::Pixels>, b: gpui::Poin
     settle(vcx);
 }
 
-fn created(app: &Entity<UnbindPdfApp>, vcx: &mut VisualTestContext) -> (pdf_engine::AnnotationKind, Vec<[f32; 8]>, usize) {
+fn created(app: &Entity<AdobeSucksApp>, vcx: &mut VisualTestContext) -> (pdf_engine::AnnotationKind, Vec<[f32; 8]>, usize) {
     app.read_with(vcx, |a, _| {
         let tab = a.state.current_tab().unwrap();
         let id = tab.selected_annotation_id.clone().expect("annotation selected");

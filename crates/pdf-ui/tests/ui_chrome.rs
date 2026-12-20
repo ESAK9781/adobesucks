@@ -3,7 +3,7 @@
 
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use pdf_ui::state::{ModalKind, UiAction};
-use pdf_ui::{LaunchOptions, UnbindPdfApp};
+use pdf_ui::{LaunchOptions, AdobeSucksApp};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -27,14 +27,14 @@ impl Fixtures {
     }
 }
 
-type App = Entity<UnbindPdfApp>;
+type App = Entity<AdobeSucksApp>;
 
 fn boot(cx: &mut TestAppContext, files: Vec<PathBuf>) -> (App, &mut VisualTestContext) {
     pdf_ui::dialogs::script(vec![]);
     cx.update(pdf_ui::actions_global::install);
     let (app, vcx) = cx.add_window_view(move |w, cx| {
         let opts = LaunchOptions { files, ..Default::default() };
-        UnbindPdfApp::new(opts, Arc::new(Mutex::new(vec![])), w, cx)
+        AdobeSucksApp::new(opts, Arc::new(Mutex::new(vec![])), w, cx)
     });
     vcx.run_until_parked();
     (app, vcx)

@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "fuckadobe",
-    about = "fuckadobe — Fast Native Rust GPUI PDF Editor & Adobe-Restriction Destroyer"
+    name = "adobesucks",
+    version,
+    about = "adobesucks — Fast Native Rust GPUI PDF Editor & Adobe-Restriction Destroyer",
+    long_about = "adobesucks — Fast native Rust PDF editor, viewer, and Adobe-restriction destroyer.\n\nRun with no subcommand (or pass PDF files) to launch the desktop GUI, or use a subcommand for fast headless CLI workflows (de-adobe, nuke, strip, xfa, flatten-portfolio, merge, split, info, and more)."
 )]
 pub struct Cli {
     /// Files to open in the GUI (when no subcommand is given)
@@ -44,8 +46,45 @@ fn parse_window_size(s: &str) -> Result<(f32, f32), String> {
     Ok((w, h))
 }
 
+fn parse_dpi(s: &str) -> Result<f32, String> {
+    let dpi: f32 = s.trim().parse().map_err(|_| "invalid DPI number")?;
+    if !dpi.is_finite() || dpi <= 0.0 || dpi > 1200.0 {
+        return Err("DPI must be a finite number between 1 and 1200".into());
+    }
+    Ok(dpi)
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Commands {
+    /// Auto-detect and remove all Adobe baggage (Portfolios, XFA, DRM/locks, and optionally Nuke)
+    #[command(alias = "clean", alias = "unlock", alias = "liberate")]
+    DeAdobe {
+        /// One or more input PDF files
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output PDF path (only valid with a single input; defaults to <stem>_clean.pdf)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Output directory for cleaned PDFs (useful for batch processing)
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// Overwrite input files in place
+        #[arg(long)]
+        in_place: bool,
+        /// Also run the full Nuke pipeline (clean rasterize + restore form fields & unsigned sigs)
+        #[arg(long)]
+        nuke: bool,
+        /// Rasterization DPI when --nuke is enabled (default: 200)
+        #[arg(long, default_value_t = 200.0, value_parser = parse_dpi)]
+        dpi: f32,
+        /// Keep the portfolio cover sheet page when flattening portfolios
+        #[arg(long)]
+        keep_cover: bool,
+        /// Emit machine-readable JSON summary
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Inspect PDF metadata, security locks, XFA, portfolio, forms, and signatures
     Info {
         /// Input PDF file path
@@ -72,7 +111,7 @@ pub enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
         /// Rasterization DPI (default: 200)
-        #[arg(long, default_value_t = 200.0)]
+        #[arg(long, default_value_t = 200.0, value_parser = parse_dpi)]
         dpi: f32,
         /// Do not restore non-signed form fields after nuking
         #[arg(long)]
@@ -106,10 +145,20 @@ pub enum Commands {
     /// Merge multiple PDFs into a single PDF
     Merge {
         /// Input PDF files to merge in order
+        #[arg(required = true)]
         inputs: Vec<PathBuf>,
         /// Output merged PDF path
         #[arg(short, long)]
         output: PathBuf,
+        /// Automatically flatten portfolios, convert XFA, and strip restrictions on each input before merging
+        #[arg(long)]
+        de_adobe: bool,
+        /// Also nuke the final merged PDF (clean rasterize + restore form fields & unsigned sigs)
+        #[arg(long)]
+        nuke: bool,
+        /// Rasterization DPI when --nuke is enabled (default: 200)
+        #[arg(long, default_value_t = 200.0, value_parser = parse_dpi)]
+        dpi: f32,
     },
 
     /// Split a PDF by comma-separated 1-based page ranges (e.g. 1-3,4-6)
@@ -213,6 +262,16 @@ pub enum Commands {
         #[arg(short, long, default_value = "./fixtures")]
         out_dir: PathBuf,
     },
+
+    /// Install the `adobesucks` CLI symlink onto PATH (auto-detects Homebrew, /usr/local/bin, or ~/.local/bin)
+    InstallCli {
+        /// Explicit target bin directory (e.g. /opt/homebrew/bin or ~/.local/bin)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Overwrite an existing regular (non-symlink) file at the target path
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 /// Helper to derive `<parent>/<stem><suffix>.pdf` when `--output` is omitted.
@@ -262,6 +321,108 @@ fn parse_page_ranges(spec: &str, max_pages: usize) -> Result<Vec<(usize, usize)>
         bail!("No valid page ranges provided in '{spec}'");
     }
     Ok(ranges)
+}
+
+#[derive(Serialize)]
+struct DeAdobeSummary {
+    input: PathBuf,
+    output: Option<PathBuf>,
+    actions: Vec<String>,
+    pages: usize,
+    portfolio_flattened: bool,
+    xfa_converted: bool,
+    restrictions_stripped: bool,
+    nuked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+/// Run automatic de-Adobeing on an already-loaded `PdfDocument` (portfolio flatten -> XFA convert -> strip restrictions -> optional nuke).
+fn de_adobe_document(
+    mut doc: PdfDocument,
+    keep_cover: bool,
+    run_nuke: bool,
+    dpi: f32,
+) -> Result<(PdfDocument, Vec<String>, bool, bool, bool, bool)> {
+    let mut actions = Vec::new();
+    let mut portfolio_flattened = false;
+    let mut xfa_converted = false;
+    let mut restrictions_stripped = false;
+    let mut nuked = false;
+
+    // 1. Portfolio flattening (also recursively converts embedded XFA).
+    let port = doc.inspect_portfolio();
+    if port.is_portfolio && !port.embedded_files.is_empty() {
+        let opts = PortfolioFlattenOptions {
+            skip_cover_sheet: !keep_cover,
+            ..Default::default()
+        };
+        let (bytes, rep) = pdf_engine::portfolio::flatten_portfolio(&doc.doc, &opts)?;
+        doc = PdfDocument::from_bytes(bytes)?;
+        portfolio_flattened = true;
+        actions.push(format!(
+            "Flattened portfolio ({} files -> {} pages, {} bookmarks)",
+            rep.files_flattened, rep.total_pages, rep.bookmarks_created
+        ));
+    }
+
+    // 2. XFA conversion.
+    let xfa = doc.inspect_xfa();
+    if xfa.is_xfa {
+        let (bytes, rep) = pdf_engine::xfa::convert_xfa_to_standard_pdf(&doc.doc)?;
+        doc = PdfDocument::from_bytes(bytes)?;
+        xfa_converted = true;
+        actions.push(format!(
+            "Converted XFA -> standard PDF ({} pages, {} form fields)",
+            rep.pages_generated, rep.form_fields_created
+        ));
+    }
+
+    // 3. Strip security restrictions / locks / DRM.
+    let sec = doc.inspect_security();
+    if sec.has_any_restrictions() {
+        let rep = doc.strip_all_restrictions()?;
+        restrictions_stripped = true;
+        actions.push(format!(
+            "Stripped restrictions (encrypt={}, perms={}, locks={}, readonly_unlocked={})",
+            rep.removed_encryption,
+            rep.removed_perms_dict,
+            rep.removed_lock_dicts,
+            rep.unlocked_readonly_fields
+        ));
+    }
+
+    // 4. Optional Nuke pipeline.
+    if run_nuke {
+        let opts = NukeOptions {
+            dpi,
+            ..Default::default()
+        };
+        let (nuked_doc, rep) = pdf_engine::nuke::nuke_document(&doc, &opts)?;
+        doc = nuked_doc;
+        nuked = true;
+        actions.push(format!(
+            "Nuked @ {:.0} DPI ({} pages, {} signed sigs preserved, {} fields & {} unsigned sigs restored)",
+            dpi,
+            rep.pages_nuked,
+            rep.signed_signatures_preserved,
+            rep.form_fields_restored,
+            rep.unsigned_signatures_restored
+        ));
+    }
+
+    if actions.is_empty() {
+        actions.push("Document was already clean (no Adobe restrictions, XFA, or portfolio detected)".into());
+    }
+
+    Ok((
+        doc,
+        actions,
+        portfolio_flattened,
+        xfa_converted,
+        restrictions_stripped,
+        nuked,
+    ))
 }
 
 #[derive(Serialize)]
@@ -348,6 +509,147 @@ fn print_discovered_certs(explicit_pkcs11_module: Option<&str>) {
 
 pub fn run_command(cmd: Commands) -> Result<()> {
     match cmd {
+        Commands::DeAdobe {
+            inputs,
+            output,
+            out_dir,
+            in_place,
+            nuke,
+            dpi,
+            keep_cover,
+            json,
+        } => {
+            if inputs.len() > 1 && output.is_some() {
+                bail!("--output cannot be used with multiple input files; use --out-dir or --in-place");
+            }
+            if output.is_some() && out_dir.is_some() {
+                bail!("--output cannot be combined with --out-dir");
+            }
+            if in_place && (output.is_some() || out_dir.is_some()) {
+                bail!("--in-place cannot be combined with --output or --out-dir");
+            }
+            if let Some(dir) = &out_dir {
+                std::fs::create_dir_all(dir)
+                    .with_context(|| format!("Failed to create output directory: {}", dir.display()))?;
+            }
+
+            let mut used_outputs = std::collections::HashSet::<PathBuf>::new();
+            let mut summaries = Vec::with_capacity(inputs.len());
+            let mut had_error = false;
+
+            for (idx, input) in inputs.iter().enumerate() {
+                let out_path = if in_place {
+                    input.clone()
+                } else if let Some(explicit) = &output {
+                    explicit.clone()
+                } else if let Some(dir) = &out_dir {
+                    let stem = input
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("document");
+                    unique_output_path(dir, stem, "_clean", &mut used_outputs)
+                } else {
+                    let parent = input.parent().unwrap_or_else(|| Path::new("."));
+                    let stem = input
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("document");
+                    unique_output_path(parent, stem, "_clean", &mut used_outputs)
+                };
+
+                let result: Result<DeAdobeSummary> = (|| {
+                    let doc = PdfDocument::open(input)
+                        .with_context(|| format!("Failed to open PDF: {}", input.display()))?;
+                    let original_bytes = doc.raw_bytes.clone();
+                    let (
+                        mut cleaned,
+                        actions,
+                        portfolio_flattened,
+                        xfa_converted,
+                        restrictions_stripped,
+                        nuked,
+                    ) = de_adobe_document(doc, keep_cover, nuke, dpi)?;
+
+                    let modified =
+                        portfolio_flattened || xfa_converted || restrictions_stripped || nuked;
+
+                    if modified {
+                        if in_place {
+                            let bytes = cleaned.sync_bytes()?;
+                            write_file_atomic(&out_path, bytes.as_slice(), idx)?;
+                        } else {
+                            cleaned.save(Some(&out_path))?;
+                        }
+                    } else if !in_place {
+                        // Preserve exact original bytes (including signatures) when already clean.
+                        std::fs::write(&out_path, original_bytes.as_slice()).with_context(|| {
+                            format!("Failed to copy clean PDF to {}", out_path.display())
+                        })?;
+                    }
+
+                    let pages = cleaned.page_count();
+                    Ok(DeAdobeSummary {
+                        input: input.clone(),
+                        output: Some(out_path.clone()),
+                        actions,
+                        pages,
+                        portfolio_flattened,
+                        xfa_converted,
+                        restrictions_stripped,
+                        nuked,
+                        error: None,
+                    })
+                })();
+
+                match result {
+                    Ok(summary) => {
+                        if !json {
+                            let target_display = summary
+                                .output
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| input.display().to_string());
+                            println!(
+                                "De-Adobed {} -> {} ({} pages)",
+                                input.display(),
+                                target_display,
+                                summary.pages
+                            );
+                            for action in &summary.actions {
+                                println!("  • {action}");
+                            }
+                        }
+                        summaries.push(summary);
+                    }
+                    Err(err) => {
+                        had_error = true;
+                        let msg = format!("{err:#}");
+                        if !json {
+                            eprintln!("Error processing {}: {msg}", input.display());
+                        }
+                        summaries.push(DeAdobeSummary {
+                            input: input.clone(),
+                            output: None,
+                            actions: Vec::new(),
+                            pages: 0,
+                            portfolio_flattened: false,
+                            xfa_converted: false,
+                            restrictions_stripped: false,
+                            nuked: false,
+                            error: Some(msg),
+                        });
+                    }
+                }
+            }
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summaries)?);
+            }
+            if had_error {
+                bail!("One or more files failed during de-adobe");
+            }
+        }
+
         Commands::Info { input, json } => {
             let doc = PdfDocument::open(&input)
                 .with_context(|| format!("Failed to open PDF: {}", input.display()))?;
@@ -572,7 +874,13 @@ pub fn run_command(cmd: Commands) -> Result<()> {
             }
         }
 
-        Commands::Merge { inputs, output } => {
+        Commands::Merge {
+            inputs,
+            output,
+            de_adobe,
+            nuke,
+            dpi,
+        } => {
             if inputs.is_empty() {
                 bail!("At least one input PDF must be specified for merge");
             }
@@ -580,17 +888,46 @@ pub fn run_command(cmd: Commands) -> Result<()> {
             for path in &inputs {
                 let loaded = PdfDocument::open(path)
                     .with_context(|| format!("Failed to open PDF: {}", path.display()))?;
-                docs.push(loaded.doc);
+                if de_adobe {
+                    let (cleaned, actions, ..) = de_adobe_document(loaded, false, false, dpi)?;
+                    println!("Prepared {}:", path.display());
+                    for a in actions {
+                        println!("  • {a}");
+                    }
+                    docs.push(cleaned.doc);
+                } else {
+                    docs.push(loaded.doc);
+                }
             }
             let mut merged = pdf_engine::pages::merge_documents(&docs)?;
-            let total_pages = merged.get_pages().len();
-            merged.save(&output)?;
-            println!(
-                "Merged {} PDFs ({} total pages) -> {}",
-                inputs.len(),
-                total_pages,
-                output.display()
-            );
+            if nuke {
+                let mut buf = Vec::new();
+                merged.save_to(&mut buf)?;
+                let opts = NukeOptions {
+                    dpi,
+                    output_path: Some(output.clone()),
+                    ..Default::default()
+                };
+                let (nuked_bytes, rep) = pdf_engine::nuke::nuke_pdf_bytes(&buf, None, &opts)?;
+                std::fs::write(&output, nuked_bytes)?;
+                println!(
+                    "Merged & nuked {} PDFs ({} pages @ {:.0} DPI, {} fields restored) -> {}",
+                    inputs.len(),
+                    rep.pages_nuked,
+                    dpi,
+                    rep.form_fields_restored,
+                    output.display()
+                );
+            } else {
+                let total_pages = merged.get_pages().len();
+                merged.save(&output)?;
+                println!(
+                    "Merged {} PDFs ({} total pages) -> {}",
+                    inputs.len(),
+                    total_pages,
+                    output.display()
+                );
+            }
         }
 
         Commands::Split {
@@ -601,7 +938,11 @@ pub fn run_command(cmd: Commands) -> Result<()> {
             let doc = PdfDocument::open(&input)
                 .with_context(|| format!("Failed to open PDF: {}", input.display()))?;
             let parsed_ranges = parse_page_ranges(&ranges, doc.page_count())?;
-            let parts = pdf_engine::pages::split_document(&doc.doc, &parsed_ranges)?;
+            let zero_based: Vec<(usize, usize)> = parsed_ranges
+                .iter()
+                .map(|&(start, end)| (start - 1, end - 1))
+                .collect();
+            let parts = pdf_engine::pages::split_document(&doc.doc, &zero_based)?;
             std::fs::create_dir_all(&out_dir)?;
 
             let stem = input
@@ -661,7 +1002,7 @@ pub fn run_command(cmd: Commands) -> Result<()> {
                     out_path.display()
                 );
                 bail!(
-                    "Direct PKCS#12 signing backend is not yet wired into this build; use `fuckadobe certs` to inspect certificates."
+                    "Direct PKCS#12 signing backend is not yet wired into this build; use `adobesucks certs` to inspect certificates."
                 );
             } else {
                 println!(
@@ -763,7 +1104,159 @@ pub fn run_command(cmd: Commands) -> Result<()> {
                 println!("  - {}", path.display());
             }
         }
+
+        Commands::InstallCli { dir, force } => {
+            install_cli(dir.as_deref(), force)?;
+        }
     }
 
     Ok(())
+}
+
+fn unique_output_path(
+    dir: &Path,
+    stem: &str,
+    suffix: &str,
+    used: &mut std::collections::HashSet<PathBuf>,
+) -> PathBuf {
+    let first = dir.join(format!("{stem}{suffix}.pdf"));
+    if used.insert(first.clone()) {
+        return first;
+    }
+    for n in 2.. {
+        let candidate = dir.join(format!("{stem}{suffix}_{n}.pdf"));
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+fn write_file_atomic(target: &Path, bytes: &[u8], seq: usize) -> Result<()> {
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = parent.join(format!(
+        ".adobesucks_tmp_{}_{}.pdf",
+        std::process::id(),
+        seq
+    ));
+    std::fs::write(&tmp, bytes)
+        .with_context(|| format!("Failed to write temporary file {}", tmp.display()))?;
+    if let Err(err) = std::fs::rename(&tmp, target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err).with_context(|| {
+            format!("Failed to atomically replace {}", target.display())
+        });
+    }
+    Ok(())
+}
+
+fn install_cli(explicit_dir: Option<&Path>, force: bool) -> Result<()> {
+    let exe = std::env::current_exe().context("Could not determine current executable path")?;
+    let source = std::fs::canonicalize(&exe).unwrap_or(exe);
+
+    let target_dir = if let Some(dir) = explicit_dir {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("Failed to create target directory: {}", dir.display()))?;
+        std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+    } else {
+        let picked = pick_cli_install_dir()?;
+        std::fs::canonicalize(&picked).unwrap_or(picked)
+    };
+
+    let link_path = target_dir.join(if cfg!(windows) {
+        "adobesucks.exe"
+    } else {
+        "adobesucks"
+    });
+
+    if link_path == source
+        || std::fs::canonicalize(&link_path).ok().as_deref() == Some(source.as_path())
+    {
+        println!("CLI is already installed at {}", link_path.display());
+        return Ok(());
+    }
+
+    if let Ok(meta) = link_path.symlink_metadata() {
+        if !meta.file_type().is_symlink() && !force {
+            bail!(
+                "Refusing to overwrite existing non-symlink file at {} (pass --force to replace it)",
+                link_path.display()
+            );
+        }
+        std::fs::remove_file(&link_path).with_context(|| {
+            format!("Failed to replace existing file at {}", link_path.display())
+        })?;
+    }
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&source, &link_path).with_context(|| {
+            format!(
+                "Failed to create symlink {} -> {}",
+                link_path.display(),
+                source.display()
+            )
+        })?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::copy(&source, &link_path).with_context(|| {
+            format!(
+                "Failed to copy {} -> {}",
+                source.display(),
+                link_path.display()
+            )
+        })?;
+    }
+
+    println!(
+        "Installed `adobesucks` CLI at {} -> {}",
+        link_path.display(),
+        source.display()
+    );
+
+    let in_path = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).any(|entry| entry == target_dir))
+        .unwrap_or(false);
+    if !in_path {
+        println!(
+            "Note: {} is not currently in your PATH. Add `export PATH=\"{}:$PATH\"` to your shell profile.",
+            target_dir.display(),
+            target_dir.display()
+        );
+    }
+
+    Ok(())
+}
+
+fn pick_cli_install_dir() -> Result<PathBuf> {
+    let candidates = ["/opt/homebrew/bin", "/usr/local/bin"];
+    for c in candidates {
+        let p = PathBuf::from(c);
+        if p.is_dir() && is_dir_writable(&p) {
+            return Ok(p);
+        }
+    }
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("HOME environment variable is not set; pass --dir"))?;
+    let local_bin = home.join(".local/bin");
+    std::fs::create_dir_all(&local_bin)
+        .with_context(|| format!("Failed to create {}", local_bin.display()))?;
+    Ok(local_bin)
+}
+
+fn is_dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".adobesucks_write_probe_{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
 }

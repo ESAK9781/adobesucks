@@ -2,14 +2,14 @@ use gpui::RenderImage;
 use image::Frame;
 use std::sync::{Arc, OnceLock};
 
-pub const APP_NAME: &str = "fuckadobe";
-pub const APP_TAGLINE: &str = "Fast Native PDF Editor. Zero Adobe Bullshit.";
+pub const APP_NAME: &str = "adobesucks";
+pub const APP_TAGLINE: &str = "Fast Native PDF Editor. Zero Adobe Bloat.";
 
 const LOGO_PNG_BYTES: &[u8] = include_bytes!("../../../assets/logo.png");
 
 static LOGO_IMAGE: OnceLock<Arc<RenderImage>> = OnceLock::new();
 
-/// Returns the cached GPUI `RenderImage` for the `fuckadobe` app icon.
+/// Returns the cached GPUI `RenderImage` for the `adobesucks` app icon.
 pub fn logo_image() -> Arc<RenderImage> {
     LOGO_IMAGE
         .get_or_init(|| {

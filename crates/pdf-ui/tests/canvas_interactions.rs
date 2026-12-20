@@ -2,7 +2,7 @@ mod common;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 use pdf_engine::FormFieldKind;
 use pdf_ui::overlays::{PageGeom, last_page_origin};
-use pdf_ui::UnbindPdfApp;
+use pdf_ui::AdobeSucksApp;
 use gpui::Entity;
 
 fn space_down(vcx: &mut VisualTestContext) {
@@ -27,7 +27,7 @@ fn settle(vcx: &mut VisualTestContext) {
 }
 
 /// Window-space centre of the named form field.
-fn field_center(app: &Entity<UnbindPdfApp>, vcx: &mut VisualTestContext, name: &str) -> gpui::Point<gpui::Pixels> {
+fn field_center(app: &Entity<AdobeSucksApp>, vcx: &mut VisualTestContext, name: &str) -> gpui::Point<gpui::Pixels> {
     app.read_with(vcx, |app, _| {
         let tab = app.state.current_tab().unwrap();
         let f = tab.form_fields.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no field {name}"));
@@ -40,7 +40,7 @@ fn field_center(app: &Entity<UnbindPdfApp>, vcx: &mut VisualTestContext, name: &
     })
 }
 
-fn field_value(app: &Entity<UnbindPdfApp>, vcx: &mut VisualTestContext, name: &str) -> Option<String> {
+fn field_value(app: &Entity<AdobeSucksApp>, vcx: &mut VisualTestContext, name: &str) -> Option<String> {
     app.read_with(vcx, |app, _| {
         app.state.current_tab().unwrap().form_fields.iter().find(|f| f.name == name).and_then(|f| f.value.clone())
     })
@@ -105,7 +105,7 @@ fn radio_pdf() -> std::path::PathBuf {
         };
         pdf_engine::forms::add_form_field(&mut doc.doc, &f).unwrap();
     }
-    let out = std::env::temp_dir().join(format!("fuckadobe_radio_{}.pdf", std::process::id()));
+    let out = std::env::temp_dir().join(format!("adobesucks_radio_{}.pdf", std::process::id()));
     let mut bytes = Vec::new();
     doc.doc.save_to(&mut bytes).unwrap();
     std::fs::write(&out, bytes).unwrap();
@@ -116,7 +116,7 @@ fn radio_pdf() -> std::path::PathBuf {
 fn radio_selects(cx: &mut TestAppContext) {
     let (app, vcx) = common::open_app_path(cx, radio_pdf(), BIG);
     settle(vcx);
-    let radios = |app: &Entity<UnbindPdfApp>, vcx: &mut VisualTestContext| {
+    let radios = |app: &Entity<AdobeSucksApp>, vcx: &mut VisualTestContext| {
         app.read_with(vcx, |a, _| {
             a.state.current_tab().unwrap().form_fields.iter()
                 .filter(|f| f.kind == FormFieldKind::Radio)

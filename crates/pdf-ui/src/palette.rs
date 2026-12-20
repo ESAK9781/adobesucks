@@ -17,7 +17,7 @@ pub struct CommandItem {
     pub keywords: &'static str,
 }
 
-/// Complete registry of fuckadobe commands available in the Command Palette.
+/// Complete registry of adobesucks commands available in the Command Palette.
 pub static COMMANDS: &[CommandItem] = &[
     CommandItem {
         id: "file.open",

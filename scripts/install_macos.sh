@@ -2,10 +2,11 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="fuckadobe"
+TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
+APP_NAME="adobesucks"
 APP_BUNDLE="/Applications/${APP_NAME}.app"
-CLI_LINK="/opt/homebrew/bin/${APP_NAME}"
 ICONSET_DIR="$(mktemp -d)/AppIcon.iconset"
+trap 'rm -rf "$(dirname "$ICONSET_DIR")"' EXIT
 
 echo "==> Building release binary..."
 cd "$REPO_ROOT"
@@ -23,7 +24,7 @@ done
 echo "==> Assembling ${APP_BUNDLE}..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
-cp "${REPO_ROOT}/target/release/${APP_NAME}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+cp "${TARGET_DIR}/release/${APP_NAME}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 chmod +x "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 iconutil -c icns "$ICONSET_DIR" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
 
@@ -33,11 +34,11 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>fuckadobe</string>
+    <string>adobesucks</string>
     <key>CFBundleDisplayName</key>
-    <string>fuckadobe</string>
+    <string>adobesucks</string>
     <key>CFBundleIdentifier</key>
-    <string>com.fuckadobe.app</string>
+    <string>com.adobesucks.app</string>
     <key>CFBundleVersion</key>
     <string>0.1.0</string>
     <key>CFBundleShortVersionString</key>
@@ -45,7 +46,7 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>
-    <string>fuckadobe</string>
+    <string>adobesucks</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
@@ -85,9 +86,7 @@ echo "==> Registering with macOS LaunchServices..."
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 "$LSREGISTER" -f "$APP_BUNDLE"
 
-if [ -d "/opt/homebrew/bin" ] && [ -w "/opt/homebrew/bin" ]; then
-  ln -sf "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" "$CLI_LINK"
-  echo "==> Linked CLI at ${CLI_LINK}"
-fi
+echo "==> Installing \`${APP_NAME}\` CLI onto PATH..."
+"${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" install-cli
 
-echo "==> Done! Installed ${APP_BUNDLE} and registered PDF file association."
+echo "==> Done! Installed ${APP_BUNDLE}, registered PDF file association, and installed the \`${APP_NAME}\` CLI."

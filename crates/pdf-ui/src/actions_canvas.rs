@@ -2,7 +2,7 @@
 //! pinch, fit modes), panning, keyboard scrolling, drag-to-draw annotations, inline editing of
 //! form fields / notes, radio groups, links, and undo/redo bookkeeping.
 
-use crate::UnbindPdfApp;
+use crate::AdobeSucksApp;
 use crate::canvas::{self, MAX_ZOOM, MIN_ZOOM, PAGE_GAP_PX, THUMB_WIDTH_PX, zoom_bucket};
 use crate::actions_text::{self, TextSel};
 use crate::overlays::{self, PageGeom};
@@ -111,7 +111,7 @@ fn evict_page_cache(tab: &mut DocumentTab) {
     }
 }
 
-impl UnbindPdfApp {
+impl AdobeSucksApp {
     // -----------------------------------------------------------------------
     // Background rendering
     // -----------------------------------------------------------------------
