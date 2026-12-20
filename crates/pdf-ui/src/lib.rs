@@ -440,11 +440,36 @@ impl AdobeSucksApp {
             return;
         }
         match PdfDocument::open(path) {
-            Ok(doc) => {
+            Ok(mut doc) => {
+                let mut xfa_toast: Option<(String, Option<String>)> = None;
+                if doc.inspect_xfa().is_xfa {
+                    match pdf_engine::xfa::convert_xfa_to_standard_pdf(&doc.doc)
+                        .and_then(|(bytes, rep)| PdfDocument::from_bytes(bytes).map(|d| (d, rep)))
+                    {
+                        Ok((mut converted, rep)) => {
+                            converted.source_path = Some(path.to_path_buf());
+                            converted.dirty = true;
+                            doc = converted;
+                            xfa_toast = Some((
+                                "Converted Adobe XFA to standard PDF".into(),
+                                Some(format!(
+                                    "{} page(s), {} interactive form field(s)",
+                                    rep.pages_generated, rep.form_fields_created
+                                )),
+                            ));
+                        }
+                        Err(err) => {
+                            log::warn!("Auto XFA conversion failed for {}: {err}", path.display());
+                        }
+                    }
+                }
                 self.open_document(doc, None);
                 self.state.recent_files.retain(|p| p != path);
                 self.state.recent_files.insert(0, path.to_path_buf());
                 self.state.recent_files.truncate(12);
+                if let Some((title, detail)) = xfa_toast {
+                    self.toast(ToastKind::Info, title, detail, cx);
+                }
             }
             Err(e) => self.error(format!("Couldn't open {}", file_name(path)), e, cx),
         }

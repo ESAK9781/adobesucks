@@ -8,9 +8,69 @@ APP_BUNDLE="/Applications/${APP_NAME}.app"
 ICONSET_DIR="$(mktemp -d)/AppIcon.iconset"
 trap 'rm -rf "$(dirname "$ICONSET_DIR")"' EXIT
 
+# Optional non-interactive flags for Finder Quick Action PDF context-menu options:
+#   --all-finder-actions     Enable all 4 Finder PDF Quick Actions without prompting
+#   --no-finder-actions      Skip installing Finder PDF Quick Actions
+#   --finder-open            Enable "Open with adobesucks"
+#   --finder-merge           Enable "Merge PDFs with adobesucks"
+#   --finder-nuke            Enable "Nuke PDF with adobesucks"
+#   --finder-unlock          Enable "Remove Locks with adobesucks"
+FINDER_MODE="prompt"
+OPT_OPEN=0
+OPT_MERGE=0
+OPT_NUKE=0
+OPT_UNLOCK=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --all-finder-actions)
+      FINDER_MODE="flags"
+      OPT_OPEN=1; OPT_MERGE=1; OPT_NUKE=1; OPT_UNLOCK=1
+      ;;
+    --no-finder-actions)
+      FINDER_MODE="none"
+      ;;
+    --finder-open)
+      FINDER_MODE="flags"; OPT_OPEN=1
+      ;;
+    --finder-merge)
+      FINDER_MODE="flags"; OPT_MERGE=1
+      ;;
+    --finder-nuke)
+      FINDER_MODE="flags"; OPT_NUKE=1
+      ;;
+    --finder-unlock)
+      FINDER_MODE="flags"; OPT_UNLOCK=1
+      ;;
+    -h|--help)
+      cat <<'HELP'
+Usage: ./scripts/install_macos.sh [OPTIONS]
+
+Builds and installs /Applications/adobesucks.app, links the `adobesucks` CLI onto PATH,
+and optionally enables macOS Finder right-click Quick Actions for PDF files
+(all actions automatically convert proprietary Adobe XFA XML forms to standard PDFs).
+
+Options:
+  --all-finder-actions   Enable all Finder PDF Quick Actions without prompting
+  --no-finder-actions    Skip Finder PDF Quick Actions
+  --finder-open          Enable "Open with adobesucks"
+  --finder-merge         Enable "Merge PDFs with adobesucks"
+  --finder-nuke          Enable "Nuke PDF with adobesucks"
+  --finder-unlock        Enable "Remove Locks with adobesucks"
+  -h, --help             Show this help
+HELP
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $arg (use --help for usage)" >&2
+      exit 1
+      ;;
+  esac
+done
+
 echo "==> Building release binary..."
 cd "$REPO_ROOT"
-cargo build --release --bin "${APP_NAME}"
+cargo build --locked --release --bin "${APP_NAME}"
 
 echo "==> Generating macOS AppIcon.icns from assets/logo.png..."
 mkdir -p "$ICONSET_DIR"
@@ -83,10 +143,50 @@ echo "==> Ad-hoc signing ${APP_BUNDLE}..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 
 echo "==> Registering with macOS LaunchServices..."
-LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+LSREGISTER="/System/Library/Frameworks/CoreServices/Frameworks/LaunchServices.framework/Support/lsregister"
 "$LSREGISTER" -f "$APP_BUNDLE"
 
 echo "==> Installing \`${APP_NAME}\` CLI onto PATH..."
 "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" install-cli
+
+ask_yes_no() {
+  local prompt="$1"
+  local reply=""
+  read -r -p "${prompt} [Y/n]: " reply || true
+  case "$reply" in
+    [nN]|[nN][oO]) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+if [[ "$FINDER_MODE" == "prompt" ]]; then
+  if [[ -t 0 ]]; then
+    echo ""
+    echo "==> Finder Right-Click Quick Actions for PDF files"
+    echo "    (All actions automatically convert Adobe XFA XML forms to standard PDFs)"
+    ask_yes_no "    Enable 'Open with adobesucks'?" && OPT_OPEN=1 || OPT_OPEN=0
+    ask_yes_no "    Enable 'Merge PDFs with adobesucks'?" && OPT_MERGE=1 || OPT_MERGE=0
+    ask_yes_no "    Enable 'Nuke PDF with adobesucks'?" && OPT_NUKE=1 || OPT_NUKE=0
+    ask_yes_no "    Enable 'Remove Locks with adobesucks'?" && OPT_UNLOCK=1 || OPT_UNLOCK=0
+  else
+    # Non-interactive shell without explicit flags: enable all by default.
+    OPT_OPEN=1; OPT_MERGE=1; OPT_NUKE=1; OPT_UNLOCK=1
+  fi
+fi
+
+if [[ "$FINDER_MODE" != "none" ]]; then
+  EXPLORER_FLAGS=()
+  [[ "$OPT_OPEN" -eq 1 ]] && EXPLORER_FLAGS+=(--open)
+  [[ "$OPT_MERGE" -eq 1 ]] && EXPLORER_FLAGS+=(--merge)
+  [[ "$OPT_NUKE" -eq 1 ]] && EXPLORER_FLAGS+=(--nuke)
+  [[ "$OPT_UNLOCK" -eq 1 ]] && EXPLORER_FLAGS+=(--unlock)
+
+  if [[ ${#EXPLORER_FLAGS[@]} -gt 0 ]]; then
+    echo "==> Installing Finder Quick Actions..."
+    "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" install-explorer "${EXPLORER_FLAGS[@]}"
+  else
+    echo "==> Skipping Finder Quick Actions (none selected)."
+  fi
+fi
 
 echo "==> Done! Installed ${APP_BUNDLE}, registered PDF file association, and installed the \`${APP_NAME}\` CLI."

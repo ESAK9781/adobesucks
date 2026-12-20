@@ -68,7 +68,14 @@ Open `http://localhost:8080` in your browser. Pushes to `main` automatically bui
 ./scripts/install_macos.sh
 ```
 
-This builds the release binary, assembles `/Applications/adobesucks.app`, registers PDF file associations with macOS LaunchServices, and automatically installs the `adobesucks` CLI symlink onto your `PATH`.
+This builds the release binary, assembles `/Applications/adobesucks.app`, registers PDF file associations with macOS LaunchServices, automatically installs the `adobesucks` CLI symlink onto your `PATH`, and prompts to enable **Finder right-click Quick Actions** for PDF files (**Open**, **Merge**, **Nuke**, and **Remove Locks** — all of which automatically convert proprietary Adobe XFA XML forms to standard PDFs).
+
+You can also pass non-interactive flags (`--all-finder-actions`, `--no-finder-actions`, `--finder-open`, `--finder-merge`, `--finder-nuke`, `--finder-unlock`) or manage file explorer context menus on macOS, Windows, and Linux anytime via the CLI:
+
+```bash
+adobesucks install-explorer --all            # or pick: --open --merge --nuke --unlock
+adobesucks uninstall-explorer
+```
 
 You can also install or refresh the CLI symlink anytime with:
 

@@ -1,4 +1,5 @@
 mod cli;
+mod explorer;
 
 use clap::Parser;
 

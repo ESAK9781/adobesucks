@@ -94,20 +94,22 @@ pub enum Commands {
         json: bool,
     },
 
-    /// Strip all Adobe security restrictions, locks, DocMDP, UR3, and read-only flags
+    /// Strip all Adobe security restrictions, locks, DocMDP, UR3, and read-only flags (auto-converts XFA)
     Strip {
-        /// Input PDF file path
-        input: PathBuf,
-        /// Output PDF path (defaults to <stem>_unlocked.pdf)
+        /// One or more input PDF file paths
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output PDF path (only valid with a single input; defaults to <stem>_unlocked.pdf)
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
 
-    /// Nuke PDF: clean rasterize while preserving signed sigs, then restore form fields & unsigned sig blocks
+    /// Nuke PDF: clean rasterize while preserving signed sigs, then restore form fields & unsigned sig blocks (auto-converts XFA)
     Nuke {
-        /// Input PDF file path
-        input: PathBuf,
-        /// Output PDF path (defaults to <stem>_nuked.pdf)
+        /// One or more input PDF file paths
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output PDF path (only valid with a single input; defaults to <stem>_nuked.pdf)
         #[arg(short, long)]
         output: Option<PathBuf>,
         /// Rasterization DPI (default: 200)
@@ -142,15 +144,15 @@ pub enum Commands {
         keep_cover: bool,
     },
 
-    /// Merge multiple PDFs into a single PDF
+    /// Merge multiple PDFs into a single PDF (auto-converts XFA XML documents to standard PDFs)
     Merge {
         /// Input PDF files to merge in order
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
-        /// Output merged PDF path
+        /// Output merged PDF path (defaults to <first_stem>_merged.pdf next to the first input)
         #[arg(short, long)]
-        output: PathBuf,
-        /// Automatically flatten portfolios, convert XFA, and strip restrictions on each input before merging
+        output: Option<PathBuf>,
+        /// Also flatten portfolios and strip restrictions on each input before merging
         #[arg(long)]
         de_adobe: bool,
         /// Also nuke the final merged PDF (clean rasterize + restore form fields & unsigned sigs)
@@ -278,6 +280,35 @@ pub enum Commands {
         /// Only check for updates without downloading or installing
         #[arg(long)]
         check: bool,
+    },
+
+    /// Install system file explorer context-menu / Quick Action options for PDF files
+    InstallExplorer {
+        /// Enable all PDF file explorer actions (open, merge, nuke, unlock)
+        #[arg(long)]
+        all: bool,
+        /// Enable "Open with adobesucks"
+        #[arg(long)]
+        open: bool,
+        /// Enable "Merge PDFs with adobesucks"
+        #[arg(long)]
+        merge: bool,
+        /// Enable "Nuke PDF with adobesucks"
+        #[arg(long)]
+        nuke: bool,
+        /// Enable "Remove Locks with adobesucks"
+        #[arg(long)]
+        unlock: bool,
+        /// Override target services directory (advanced / testing)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+
+    /// Remove all `adobesucks` system file explorer context-menu / Quick Action options
+    UninstallExplorer {
+        /// Override target services directory (advanced / testing)
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
 }
 
@@ -773,64 +804,97 @@ pub fn run_command(cmd: Commands) -> Result<()> {
             }
         }
 
-        Commands::Strip { input, output } => {
-            let mut doc = PdfDocument::open(&input)
-                .with_context(|| format!("Failed to open PDF: {}", input.display()))?;
-            let report = doc.strip_all_restrictions()?;
-            let out_path = output.unwrap_or_else(|| default_output_path(&input, "_unlocked"));
-            doc.save(Some(&out_path))?;
+        Commands::Strip { inputs, output } => {
+            if inputs.len() > 1 && output.is_some() {
+                bail!("--output cannot be used with multiple input files");
+            }
+            for input in &inputs {
+                let mut doc = PdfDocument::open(input)
+                    .with_context(|| format!("Failed to open PDF: {}", input.display()))?;
+                let mut xfa_converted = false;
+                if doc.inspect_xfa().is_xfa {
+                    let (bytes, rep) = pdf_engine::xfa::convert_xfa_to_standard_pdf(&doc.doc)?;
+                    doc = PdfDocument::from_bytes(bytes)?;
+                    xfa_converted = true;
+                    println!(
+                        "Auto-converted Adobe XFA -> standard PDF ({} pages, {} fields)",
+                        rep.pages_generated, rep.form_fields_created
+                    );
+                }
+                let report = doc.strip_all_restrictions()?;
+                let out_path = output
+                    .clone()
+                    .unwrap_or_else(|| default_output_path(input, "_unlocked"));
+                doc.save(Some(&out_path))?;
 
-            println!("Stripped restrictions -> {}", out_path.display());
-            println!("  Removed Encryption: {}", report.removed_encryption);
-            println!("  Removed /Perms Dict: {}", report.removed_perms_dict);
-            println!("  Removed DocMDP: {}", report.removed_doc_mdp);
-            println!("  Removed Usage Rights (UR3): {}", report.removed_usage_rights);
-            println!("  Removed /Lock Dicts: {}", report.removed_lock_dicts);
-            println!("  Removed FieldMDP: {}", report.removed_field_mdp);
-            println!("  Unlocked Read-Only Fields: {}", report.unlocked_readonly_fields);
-            for note in &report.notes {
-                println!("  Note: {note}");
+                println!("Stripped restrictions -> {}", out_path.display());
+                if xfa_converted {
+                    println!("  Converted XFA: true");
+                }
+                println!("  Removed Encryption: {}", report.removed_encryption);
+                println!("  Removed /Perms Dict: {}", report.removed_perms_dict);
+                println!("  Removed DocMDP: {}", report.removed_doc_mdp);
+                println!("  Removed Usage Rights (UR3): {}", report.removed_usage_rights);
+                println!("  Removed /Lock Dicts: {}", report.removed_lock_dicts);
+                println!("  Removed FieldMDP: {}", report.removed_field_mdp);
+                println!("  Unlocked Read-Only Fields: {}", report.unlocked_readonly_fields);
+                for note in &report.notes {
+                    println!("  Note: {note}");
+                }
             }
         }
 
         Commands::Nuke {
-            input,
+            inputs,
             output,
             dpi,
             no_restore_fields,
             no_restore_sigs,
         } => {
-            let opts = NukeOptions {
-                dpi,
-                output_path: output,
-                restore_form_fields: !no_restore_fields,
-                restore_unsigned_signatures: !no_restore_sigs,
-                ..Default::default()
-            };
-            let report = pdf_engine::nuke::nuke_pdf_file(&input, &opts)?;
-            println!(
-                "Nuked PDF -> {}",
-                report
-                    .output_path
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "(memory)".into())
-            );
-            println!("  Pages Nuked: {}", report.pages_nuked);
-            println!(
-                "  Signed Signatures Preserved: {}",
-                report.signed_signatures_preserved
-            );
-            println!(
-                "  Unsigned Signatures Restored: {}",
-                report.unsigned_signatures_restored
-            );
-            println!(
-                "  Form Fields Restored: {} ({} values restored)",
-                report.form_fields_restored, report.field_values_restored
-            );
-            for warn in &report.warnings {
-                println!("  Warning: {warn}");
+            if inputs.len() > 1 && output.is_some() {
+                bail!("--output cannot be used with multiple input files");
+            }
+            for input in &inputs {
+                let mut doc = PdfDocument::open(input)
+                    .with_context(|| format!("Failed to open PDF: {}", input.display()))?;
+                if doc.inspect_xfa().is_xfa {
+                    let (bytes, rep) = pdf_engine::xfa::convert_xfa_to_standard_pdf(&doc.doc)?;
+                    doc = PdfDocument::from_bytes(bytes)?;
+                    println!(
+                        "Auto-converted Adobe XFA -> standard PDF ({} pages, {} fields)",
+                        rep.pages_generated, rep.form_fields_created
+                    );
+                }
+                let out_path = output
+                    .clone()
+                    .unwrap_or_else(|| default_output_path(input, "_nuked"));
+                let opts = NukeOptions {
+                    dpi,
+                    output_path: Some(out_path.clone()),
+                    restore_form_fields: !no_restore_fields,
+                    restore_unsigned_signatures: !no_restore_sigs,
+                    ..Default::default()
+                };
+                let (nuked_bytes, report) =
+                    pdf_engine::nuke::nuke_pdf_bytes(&doc.raw_bytes, Some(input), &opts)?;
+                std::fs::write(&out_path, nuked_bytes)?;
+                println!("Nuked PDF -> {}", out_path.display());
+                println!("  Pages Nuked: {}", report.pages_nuked);
+                println!(
+                    "  Signed Signatures Preserved: {}",
+                    report.signed_signatures_preserved
+                );
+                println!(
+                    "  Unsigned Signatures Restored: {}",
+                    report.unsigned_signatures_restored
+                );
+                println!(
+                    "  Form Fields Restored: {} ({} values restored)",
+                    report.form_fields_restored, report.field_values_restored
+                );
+                for warn in &report.warnings {
+                    println!("  Warning: {warn}");
+                }
             }
         }
 
@@ -891,9 +955,29 @@ pub fn run_command(cmd: Commands) -> Result<()> {
             if inputs.is_empty() {
                 bail!("At least one input PDF must be specified for merge");
             }
+            let output = output.unwrap_or_else(|| {
+                let first = &inputs[0];
+                let mut candidate = default_output_path(first, "_merged");
+                if candidate.exists() {
+                    let parent = first.parent().unwrap_or_else(|| Path::new("."));
+                    let stem = first
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("document");
+                    for n in 2.. {
+                        let next = parent.join(format!("{stem}_merged_{n}.pdf"));
+                        if !next.exists() {
+                            candidate = next;
+                            break;
+                        }
+                    }
+                }
+                candidate
+            });
+
             let mut docs = Vec::with_capacity(inputs.len());
             for path in &inputs {
-                let loaded = PdfDocument::open(path)
+                let mut loaded = PdfDocument::open(path)
                     .with_context(|| format!("Failed to open PDF: {}", path.display()))?;
                 if de_adobe {
                     let (cleaned, actions, ..) = de_adobe_document(loaded, false, false, dpi)?;
@@ -903,6 +987,17 @@ pub fn run_command(cmd: Commands) -> Result<()> {
                     }
                     docs.push(cleaned.doc);
                 } else {
+                    if loaded.inspect_xfa().is_xfa {
+                        let (bytes, rep) =
+                            pdf_engine::xfa::convert_xfa_to_standard_pdf(&loaded.doc)?;
+                        loaded = PdfDocument::from_bytes(bytes)?;
+                        println!(
+                            "Auto-converted Adobe XFA in {} ({} pages, {} fields)",
+                            path.display(),
+                            rep.pages_generated,
+                            rep.form_fields_created
+                        );
+                    }
                     docs.push(loaded.doc);
                 }
             }
@@ -1144,6 +1239,43 @@ pub fn run_command(cmd: Commands) -> Result<()> {
                     println!("Release notes: {release_url}");
                 }
                 Err(err) => bail!("Update check failed: {err}"),
+            }
+        }
+
+        Commands::InstallExplorer {
+            all,
+            open,
+            merge,
+            nuke,
+            unlock,
+            dir,
+        } => {
+            let opts = if all || (!open && !merge && !nuke && !unlock) {
+                crate::explorer::ExplorerOptions::all()
+            } else {
+                crate::explorer::ExplorerOptions {
+                    open,
+                    merge,
+                    nuke,
+                    unlock,
+                }
+            };
+            let installed = crate::explorer::install_explorer_actions(&opts, dir.as_deref())?;
+            println!("Installed {} file explorer PDF action(s):", installed.len());
+            for item in installed {
+                println!("  • {item}");
+            }
+        }
+
+        Commands::UninstallExplorer { dir } => {
+            let removed = crate::explorer::uninstall_explorer_actions(dir.as_deref())?;
+            if removed.is_empty() {
+                println!("No adobesucks file explorer actions were installed.");
+            } else {
+                println!("Removed {} file explorer PDF action(s):", removed.len());
+                for item in removed {
+                    println!("  • {item}");
+                }
             }
         }
     }
