@@ -1,800 +1,502 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>adobesucks — PDFs without the Adobe tax.</title>
-  <meta
-    name="description"
-    content="Fast native Rust PDF editor, headless CLI, and 100% local WebAssembly studio. Strip locks, nuke DRM, convert dynamic XFA, and flatten Portfolios — zero subscriptions, zero uploads."
-  />
-  <link rel="icon" type="image/png" href="./assets/logo.png" />
-  <link rel="stylesheet" href="./css/theme.css" />
-  <link rel="stylesheet" href="./css/landing.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>adobesucks — WebAssembly PDF Studio</title>
+  <meta name="description" content="100% local in-browser WebAssembly PDF Studio: strip Adobe restrictions, nuke locked PDFs, convert XFA, flatten portfolios, edit forms, watermark, Bates number, merge &amp; split.">
+  <link rel="icon" type="image/png" href="./assets/logo.png">
+  <link rel="stylesheet" href="./css/theme.css">
+  <link rel="stylesheet" href="./css/app.css">
 </head>
-<body class="landing">
+<body>
+  <div class="app-shell">
+    <!-- Hidden File Inputs -->
+    <input type="file" id="file-open-input" class="hidden" accept=".pdf,application/pdf">
+    <input type="file" id="file-merge-input" class="hidden" accept=".pdf,application/pdf" multiple>
 
-  <!-- Sticky Navigation -->
-  <header class="site-nav">
-    <div class="container nav-inner">
-      <a href="#" class="brand" aria-label="adobesucks home">
-        <img src="./assets/logo.png" alt="adobesucks logo" class="brand-logo" width="30" height="30" />
-        <span class="brand-name">adobesucks</span>
-      </a>
-
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#features">Features</a>
-        <a href="#cli">CLI</a>
-        <a href="#compare">Desktop vs Web</a>
-        <a href="#privacy">Privacy</a>
-        <a href="./about/">About</a>
-      </nav>
-
-      <div class="nav-actions">
-        <a href="#install" class="btn btn-ghost btn-sm">Install</a>
-        <a href="./app.html" class="btn btn-primary btn-sm">Launch Web App</a>
-      </div>
-    </div>
-  </header>
-
-  <main>
-
-    <!-- Hero -->
-    <section class="hero">
-      <div class="container hero-grid">
-        <div class="hero-copy">
-          <div class="badge badge-accent hero-badge">
-            <span class="dot" aria-hidden="true"></span>
-            <span>Rust Native GPUI &middot; Headless CLI &middot; Local WASM</span>
-          </div>
-
-          <h1 class="hero-title">
-            PDFs without the <span class="accent-text">Adobe tax.</span>
-          </h1>
-
-          <p class="hero-sub">
-            Fast native Rust PDF editor, headless CLI, and 100% local WebAssembly studio.
-            Strip locks, nuke DRM, convert dynamic XFA, and flatten Portfolios &mdash;
-            zero subscriptions, zero uploads.
-          </p>
-
-          <div class="hero-cta">
-            <a href="./app.html" class="btn btn-primary btn-lg">
-              <span>Open Web Studio</span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M5 12h14" />
-                <path d="m12 5 7 7-7 7" />
-              </svg>
-            </a>
-            <a href="#install" class="btn btn-ghost btn-lg">Install Desktop + CLI</a>
-          </div>
-
-          <div class="hero-meta">
-            <span class="hero-meta-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-              </svg>
-              Zero network uploads
-            </span>
-            <span class="hero-meta-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z" />
-              </svg>
-              Shared Rust pdf-engine
-            </span>
-            <span class="hero-meta-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="4 17 10 11 4 5" />
-                <line x1="12" x2="20" y1="19" y2="19" />
-              </svg>
-              macOS App + CLI
-            </span>
-          </div>
-        </div>
-
-        <!-- Interactive Drag-and-Drop Handoff Card -->
-        <div class="hero-studio-card">
-          <div class="studio-card-bar">
-            <span class="studio-card-title">
-              <span class="status-dot" aria-hidden="true"></span>
-              <span>wasm-studio // local-only</span>
-            </span>
-            <span class="badge badge-ok">100% In-Browser</span>
-          </div>
-
-          <div
-            id="hero-dropzone"
-            class="dropzone"
-            role="button"
-            tabindex="0"
-            aria-label="Drop a PDF file here or press Enter to browse and open in Web Studio"
-          >
-            <input
-              id="hero-file-input"
-              type="file"
-              accept=".pdf,application/pdf"
-              class="sr-only"
-            />
-            <div class="dropzone-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
-                <polyline points="14 2 14 8 20 8" />
-                <path d="M12 18v-6" />
-                <path d="m9 15 3-3 3 3" />
-              </svg>
-            </div>
-            <p class="dropzone-heading">Drop a PDF to launch Web Studio</p>
-            <p class="dropzone-sub">Processed locally in WebAssembly &mdash; never leaves your device.</p>
-            <span class="dropzone-browse">Choose PDF file</span>
-            <div id="hero-dropzone-status" class="dropzone-status" aria-live="polite"></div>
-          </div>
-
-          <div class="sample-bar">
-            <span class="sample-label">Or try a built-in torture test</span>
-            <div class="sample-chips">
-              <a href="./app.html?sample=locked" class="sample-chip">
-                <span class="chip-dot" aria-hidden="true"></span>
-                Try Locked PDF
-              </a>
-              <a href="./app.html?sample=xfa" class="sample-chip">
-                <span class="chip-dot" aria-hidden="true"></span>
-                Try XFA Form
-              </a>
-              <a href="./app.html?sample=portfolio" class="sample-chip">
-                <span class="chip-dot" aria-hidden="true"></span>
-                Try Portfolio
-              </a>
-              <a href="./app.html?sample=form" class="sample-chip">
-                <span class="chip-dot" aria-hidden="true"></span>
-                Try Form
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Feature Bento Grid -->
-    <section id="features" class="section">
-      <div class="container">
-        <div class="section-head">
-          <div class="section-eyebrow">Capabilities</div>
-          <h2 class="section-title">Built for the hostile PDFs Acrobat traps you with.</h2>
-          <p class="section-desc">
-            Every operation runs on the same low-level Rust <code>pdf-engine</code> crate &mdash;
-            whether you click in the native GPUI app, script in the CLI, or drop a file in the browser.
-          </p>
-        </div>
-
-        <div class="bento-grid">
-          <!-- 1. Strip Restrictions -->
-          <article class="bento-card bento-span-7">
-            <div>
-              <div class="bento-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-                  <path d="M7 11V7a5 5 0 0 1 9.9-1" />
-                </svg>
-              </div>
-              <h3 class="bento-title">Strip Restrictions</h3>
-              <p class="bento-desc">
-                One-shot De-Adobe surgery. Cleanly removes owner encryption, permission locks,
-                usage rights, certification guards, and read-only field flags without mangling your document.
-              </p>
-            </div>
-            <div class="bento-tags" aria-label="Removed PDF restrictions">
-              <span class="token-pill is-removed">/Encrypt</span>
-              <span class="token-pill is-removed">/Perms</span>
-              <span class="token-pill is-removed">DocMDP</span>
-              <span class="token-pill is-removed">UR3</span>
-              <span class="token-pill is-removed">FieldMDP</span>
-              <span class="token-pill is-removed">/Lock</span>
-              <span class="token-pill is-removed">ReadOnly</span>
-            </div>
-          </article>
-
-          <!-- 2. Nuke PDF -->
-          <article class="bento-card bento-span-5">
-            <div>
-              <div class="bento-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 2v4" />
-                  <path d="m16.2 7.8 2.9-2.9" />
-                  <path d="M18 12h4" />
-                  <path d="m16.2 16.2 2.9 2.9" />
-                  <path d="M12 18v4" />
-                  <path d="m4.9 19.1 2.9-2.9" />
-                  <path d="M2 12h4" />
-                  <path d="m4.9 4.9 2.9 2.9" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-              </div>
-              <h3 class="bento-title">Nuke PDF</h3>
-              <p class="bento-desc">
-                Cleanly rasterizes stubborn DRM-heavy pages at configurable DPI while visually preserving
-                already-signed signatures, then restores editable form fields and unsigned signature blocks on top.
-              </p>
-            </div>
-            <div class="bento-tags">
-              <span class="token-pill is-ok">Keeps Signed Sigs</span>
-              <span class="token-pill is-ok">Restores AcroForms</span>
-              <span class="token-pill">Custom DPI</span>
-            </div>
-          </article>
-
-          <!-- 3. Dynamic XFA -> Standard PDF -->
-          <article class="bento-card bento-span-5">
-            <div>
-              <div class="bento-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <path d="M14 2v6h6" />
-                  <path d="m9 15 2 2 4-4" />
-                </svg>
-              </div>
-              <h3 class="bento-title">Dynamic XFA &rarr; Standard PDF</h3>
-              <p class="bento-desc">
-                Rescue government, tax, and enterprise forms stuck behind Adobe&rsquo;s
-                &ldquo;Please wait&hellip;&rdquo; XFA wall. Converts dynamic XML Forms Architecture into real,
-                standards-compliant interactive AcroForm PDFs.
-              </p>
-            </div>
-            <div class="bento-tags">
-              <span class="token-pill is-removed">XFA Stub</span>
-              <span class="token-pill is-ok">Interactive AcroForm</span>
-            </div>
-          </article>
-
-          <!-- 4. Portfolio Flattener -->
-          <article class="bento-card bento-span-7">
-            <div>
-              <div class="bento-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-                  <path d="M12 10v6" />
-                  <path d="m9 13 3 3 3-3" />
-                </svg>
-              </div>
-              <h3 class="bento-title">Portfolio Flattener</h3>
-              <p class="bento-desc">
-                Recursively unpacks nested <code>/Collection</code> PDF Portfolios &mdash; even portfolios
-                inside portfolios &mdash; and stitches every embedded document into one clean,
-                bookmarked PDF you can open anywhere.
-              </p>
-            </div>
-            <div class="bento-tags">
-              <span class="token-pill is-removed">/Collection</span>
-              <span class="token-pill is-ok">Recursive Unpack</span>
-              <span class="token-pill is-ok">Auto Bookmarks</span>
-            </div>
-          </article>
-
-          <!-- 5. Full Page & Form Studio -->
-          <article class="bento-card bento-span-6">
-            <div>
-              <div class="bento-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <rect width="7" height="9" x="3" y="3" rx="1" />
-                  <rect width="7" height="5" x="14" y="3" rx="1" />
-                  <rect width="7" height="9" x="14" y="12" rx="1" />
-                  <rect width="7" height="5" x="3" y="16" rx="1" />
-                </svg>
-              </div>
-              <h3 class="bento-title">Full Page &amp; Form Studio</h3>
-              <p class="bento-desc">
-                Day-to-day document engineering without the bloat: merge packets, split ranges,
-                rotate, reorder thumbnails, stamp watermarks, apply Bates numbering, fill forms, and search text.
-              </p>
-            </div>
-            <div class="bento-tags">
-              <span class="token-pill">Merge</span>
-              <span class="token-pill">Split</span>
-              <span class="token-pill">Rotate</span>
-              <span class="token-pill">Reorder</span>
-              <span class="token-pill">Watermark</span>
-              <span class="token-pill">Bates</span>
-              <span class="token-pill">Forms</span>
-              <span class="token-pill">Search</span>
-            </div>
-          </article>
-
-          <!-- 6. 100% Private WebAssembly + Native GPUI -->
-          <article class="bento-card bento-span-6">
-            <div>
-              <div class="bento-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
-                  <path d="m9 12 2 2 4-4" />
-                </svg>
-              </div>
-              <h3 class="bento-title">100% Private WebAssembly + Native GPUI</h3>
-              <p class="bento-desc">
-                Zero cloud backends, zero accounts, zero telemetry. The browser studio compiles
-                the exact same Rust <code>pdf-engine</code> crate to WebAssembly so confidential contracts
-                never leave your machine.
-              </p>
-            </div>
-            <div class="bento-tags">
-              <span class="token-pill is-ok">Zero Servers</span>
-              <span class="token-pill is-ok">Zero Telemetry</span>
-              <span class="token-pill">Rust pdf-engine</span>
-            </div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Interactive CLI Showcase -->
-    <section id="cli" class="section">
-      <div class="container">
-        <div class="section-head">
-          <div class="section-eyebrow">Headless CLI</div>
-          <h2 class="section-title">Scriptable PDF surgery at native Rust speed.</h2>
-          <p class="section-desc">
-            Automate batch unlocking, nuking, XFA conversion, and portfolio flattening straight
-            from your terminal or CI pipeline. Click any command to inspect or copy.
-          </p>
-        </div>
-
-        <div class="cli-layout">
-          <div class="cli-list" role="tablist" aria-label="CLI commands">
-            <div
-              class="cli-item is-active"
-              role="tab"
-              tabindex="0"
-              aria-selected="true"
-              aria-controls="term-de-adobe"
-              data-cli-tab="de-adobe"
-              data-cli-cmd="adobesucks de-adobe locked.pdf"
-            >
-              <div class="cli-item-body">
-                <span class="cli-item-cmd"><span class="cmd-bin">adobesucks</span> de-adobe locked.pdf</span>
-                <span class="cli-item-sub">Strip /Encrypt, /Perms, DocMDP, UR3, FieldMDP &amp; /Lock</span>
-              </div>
-              <button
-                type="button"
-                class="copy-btn"
-                data-copy="adobesucks de-adobe locked.pdf"
-                aria-label="Copy de-adobe command"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                </svg>
-                <span>Copy</span>
-              </button>
-            </div>
-
-            <div
-              class="cli-item"
-              role="tab"
-              tabindex="-1"
-              aria-selected="false"
-              aria-controls="term-nuke"
-              data-cli-tab="nuke"
-              data-cli-cmd="adobesucks nuke contract.pdf --dpi 200"
-            >
-              <div class="cli-item-body">
-                <span class="cli-item-cmd"><span class="cmd-bin">adobesucks</span> nuke contract.pdf --dpi 200</span>
-                <span class="cli-item-sub">Clean rasterize, keep signed sigs, restore editable fields</span>
-              </div>
-              <button
-                type="button"
-                class="copy-btn"
-                data-copy="adobesucks nuke contract.pdf --dpi 200"
-                aria-label="Copy nuke command"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                </svg>
-                <span>Copy</span>
-              </button>
-            </div>
-
-            <div
-              class="cli-item"
-              role="tab"
-              tabindex="-1"
-              aria-selected="false"
-              aria-controls="term-merge"
-              data-cli-tab="merge"
-              data-cli-cmd="adobesucks merge --de-adobe a.pdf b.pdf -o combined.pdf"
-            >
-              <div class="cli-item-body">
-                <span class="cli-item-cmd"><span class="cmd-bin">adobesucks</span> merge --de-adobe a.pdf b.pdf -o combined.pdf</span>
-                <span class="cli-item-sub">Unlock and merge multiple documents in one pass</span>
-              </div>
-              <button
-                type="button"
-                class="copy-btn"
-                data-copy="adobesucks merge --de-adobe a.pdf b.pdf -o combined.pdf"
-                aria-label="Copy merge command"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                </svg>
-                <span>Copy</span>
-              </button>
-            </div>
-
-            <div
-              class="cli-item"
-              role="tab"
-              tabindex="-1"
-              aria-selected="false"
-              aria-controls="term-xfa"
-              data-cli-tab="xfa"
-              data-cli-cmd="adobesucks xfa gov_form.pdf"
-            >
-              <div class="cli-item-body">
-                <span class="cli-item-cmd"><span class="cmd-bin">adobesucks</span> xfa gov_form.pdf</span>
-                <span class="cli-item-sub">Convert dynamic XFA form into a standard AcroForm PDF</span>
-              </div>
-              <button
-                type="button"
-                class="copy-btn"
-                data-copy="adobesucks xfa gov_form.pdf"
-                aria-label="Copy xfa command"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                </svg>
-                <span>Copy</span>
-              </button>
-            </div>
-
-            <div
-              class="cli-item"
-              role="tab"
-              tabindex="-1"
-              aria-selected="false"
-              aria-controls="term-portfolio"
-              data-cli-tab="portfolio"
-              data-cli-cmd="adobesucks flatten-portfolio packet.pdf"
-            >
-              <div class="cli-item-body">
-                <span class="cli-item-cmd"><span class="cmd-bin">adobesucks</span> flatten-portfolio packet.pdf</span>
-                <span class="cli-item-sub">Unpack /Collection PDF Portfolio into one bookmarked PDF</span>
-              </div>
-              <button
-                type="button"
-                class="copy-btn"
-                data-copy="adobesucks flatten-portfolio packet.pdf"
-                aria-label="Copy flatten-portfolio command"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                </svg>
-                <span>Copy</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Terminal Preview -->
-          <div class="terminal-card">
-            <div class="terminal-chrome">
-              <div class="terminal-dots" aria-hidden="true">
-                <span></span>
-                <span></span>
-                <span></span>
-              </div>
-              <span class="terminal-title">zsh &mdash; adobesucks</span>
-              <button
-                id="terminal-copy-btn"
-                type="button"
-                class="copy-btn"
-                data-copy="adobesucks de-adobe locked.pdf"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                </svg>
-                <span>Copy</span>
-              </button>
-            </div>
-
-            <div class="terminal-body">
-              <div id="term-de-adobe" class="terminal-panel is-active" role="tabpanel">
-                <span class="term-line"><span class="term-prompt">$ </span><span class="term-cmd">adobesucks de-adobe locked.pdf</span></span>
-                <span class="term-line term-muted">Scanning locked.pdf (14 pages)...</span>
-                <span class="term-line term-info">  - Removed /Encrypt dictionary (owner password)</span>
-                <span class="term-line term-info">  - Stripped /Perms (DocMDP, UR3)</span>
-                <span class="term-line term-info">  - Cleared FieldMDP, /Lock, and 18 ReadOnly field flags</span>
-                <span class="term-line term-ok">Done in 19ms &rarr; locked_unlocked.pdf</span>
-              </div>
-
-              <div id="term-nuke" class="terminal-panel" role="tabpanel">
-                <span class="term-line"><span class="term-prompt">$ </span><span class="term-cmd">adobesucks nuke contract.pdf --dpi 200</span></span>
-                <span class="term-line term-muted">Analyzing contract.pdf (8 pages, 200 DPI)...</span>
-                <span class="term-line term-info">  - Preserved 2 signed signature appearances on raster layer</span>
-                <span class="term-line term-info">  - Rasterized 8 pages cleanly, dropped DRM &amp; JS triggers</span>
-                <span class="term-line term-info">  - Restored 11 editable AcroForm fields &amp; 1 unsigned sig block</span>
-                <span class="term-line term-ok">Done in 312ms &rarr; contract_nuked.pdf</span>
-              </div>
-
-              <div id="term-merge" class="terminal-panel" role="tabpanel">
-                <span class="term-line"><span class="term-prompt">$ </span><span class="term-cmd">adobesucks merge --de-adobe a.pdf b.pdf -o combined.pdf</span></span>
-                <span class="term-line term-muted">De-Adobe enabled for all inputs...</span>
-                <span class="term-line term-info">  - a.pdf: stripped /Perms &amp; /Lock (6 pages)</span>
-                <span class="term-line term-info">  - b.pdf: stripped /Encrypt owner lock (12 pages)</span>
-                <span class="term-line term-info">  - Merged 18 pages with clean AcroForm &amp; outline tree</span>
-                <span class="term-line term-ok">Done in 34ms &rarr; combined.pdf</span>
-              </div>
-
-              <div id="term-xfa" class="terminal-panel" role="tabpanel">
-                <span class="term-line"><span class="term-prompt">$ </span><span class="term-cmd">adobesucks xfa gov_form.pdf</span></span>
-                <span class="term-line term-muted">Detected dynamic XFA template stream...</span>
-                <span class="term-line term-info">  - Parsed XFA template + datasets XML (4 pages)</span>
-                <span class="term-line term-info">  - Replaced "Please wait..." stub with rendered layout</span>
-                <span class="term-line term-info">  - Generated 47 standard interactive AcroForm fields</span>
-                <span class="term-line term-ok">Done in 68ms &rarr; gov_form_acroform.pdf</span>
-              </div>
-
-              <div id="term-portfolio" class="terminal-panel" role="tabpanel">
-                <span class="term-line"><span class="term-prompt">$ </span><span class="term-cmd">adobesucks flatten-portfolio packet.pdf</span></span>
-                <span class="term-line term-muted">Detected /Collection PDF Portfolio...</span>
-                <span class="term-line term-info">  - Unpacked 7 embedded PDFs (including 1 nested portfolio)</span>
-                <span class="term-line term-info">  - Built top-level bookmark outline for each attachment</span>
-                <span class="term-line term-info">  - Flattened 43 total pages into standard PDF 1.7</span>
-                <span class="term-line term-ok">Done in 52ms &rarr; packet_flattened.pdf</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Comparison Section -->
-    <section id="compare" class="section">
-      <div class="container">
-        <div class="section-head">
-          <div class="section-eyebrow">Desktop vs Web</div>
-          <h2 class="section-title">No subscription wall. Pick native speed or instant browser access.</h2>
-          <p class="section-desc">
-            Both builds run the same Rust <code>pdf-engine</code> locally on your hardware.
-            Use Web Studio for instant zero-install fixes, or install Desktop + CLI for native GPUI rendering and batch workflows.
-          </p>
-        </div>
-
-        <div class="compare-wrap">
-          <table class="compare-table">
-            <thead>
-              <tr>
-                <th>Capability</th>
-                <th>Adobe Acrobat Pro</th>
-                <th class="col-highlight">adobesucks (Desktop + CLI)</th>
-                <th>adobesucks (WASM Web)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Pricing</td>
-                <td class="cell-no">$239.88 / year</td>
-                <td class="col-highlight cell-yes">Free &amp; local forever</td>
-                <td class="cell-yes">Free &amp; instant</td>
-              </tr>
-              <tr>
-                <td>Strip DRM, /Perms, DocMDP, /Lock</td>
-                <td class="cell-no">Refuses locked files</td>
-                <td class="col-highlight cell-yes">One-click &amp; CLI</td>
-                <td class="cell-yes">One-click in browser</td>
-              </tr>
-              <tr>
-                <td>Nuke PDF (keep signed sigs + forms)</td>
-                <td class="cell-no">Not available</td>
-                <td class="col-highlight cell-yes">Full native DPI control</td>
-                <td class="cell-yes">Full in-browser canvas</td>
-              </tr>
-              <tr>
-                <td>Dynamic XFA &rarr; Standard AcroForm</td>
-                <td class="cell-warn">Locks you into Acrobat</td>
-                <td class="col-highlight cell-yes">Converts to real PDF</td>
-                <td class="cell-yes">Converts to real PDF</td>
-              </tr>
-              <tr>
-                <td>Recursive Portfolio Flattener</td>
-                <td class="cell-warn">Manual export only</td>
-                <td class="col-highlight cell-yes">Automatic + bookmarked</td>
-                <td class="cell-yes">Automatic + bookmarked</td>
-              </tr>
-              <tr>
-                <td>Merge, Split, Rotate, Watermark, Bates</td>
-                <td class="cell-yes">Included</td>
-                <td class="col-highlight cell-yes">Native GPUI + CLI</td>
-                <td class="cell-yes">Full Web Studio</td>
-              </tr>
-              <tr>
-                <td>Headless CLI &amp; Shell Scripting</td>
-                <td class="cell-no">None</td>
-                <td class="col-highlight cell-yes">First-class CLI</td>
-                <td class="cell-no">Desktop only</td>
-              </tr>
-              <tr>
-                <td>Account / Telemetry / Cloud Uploads</td>
-                <td class="cell-no">Required &amp; cloud-heavy</td>
-                <td class="col-highlight cell-yes">Zero &mdash; 100% offline</td>
-                <td class="cell-yes">Zero &mdash; 100% local WASM</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- Privacy Section -->
-    <section id="privacy" class="section">
-      <div class="container">
-        <div class="section-head">
-          <div class="section-eyebrow">Privacy Architecture</div>
-          <h2 class="section-title">Your contracts never touch a server.</h2>
-          <p class="section-desc">
-            &ldquo;Free online PDF tools&rdquo; upload your legal agreements, tax forms, and IDs to mystery servers.
-            <code>adobesucks</code> executes entirely inside your browser&rsquo;s WebAssembly sandbox or natively on your CPU.
-          </p>
-        </div>
-
-        <div class="privacy-grid">
-          <div class="privacy-card">
-            <p class="privacy-metric">0 <span>bytes</span></p>
-            <h3 class="privacy-title">Uploaded to any server</h3>
-            <p class="privacy-desc">
-              Disconnect your Wi-Fi after loading Web Studio &mdash; every unlock, XFA conversion,
-              portfolio unpack, and merge keeps working offline.
-            </p>
-          </div>
-
-          <div class="privacy-card">
-            <p class="privacy-metric">1 <span>engine</span></p>
-            <h3 class="privacy-title">Shared Rust pdf-engine</h3>
-            <p class="privacy-desc">
-              No brittle JS rewrites. The exact same memory-safe Rust parser and writer compiles to
-              both native macOS binaries and WebAssembly.
-            </p>
-          </div>
-
-          <div class="privacy-card">
-            <p class="privacy-metric">0 <span>trackers</span></p>
-            <h3 class="privacy-title">No accounts, no nags, no telemetry</h3>
-            <p class="privacy-desc">
-              No sign-in walls, no &ldquo;3 free tasks per day&rdquo; limits, no analytics beacons,
-              and no background Adobe updater daemons eating RAM.
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Install Section -->
-    <section id="install" class="section">
-      <div class="container">
-        <div class="section-head">
-          <div class="section-eyebrow">Get Started</div>
-          <h2 class="section-title">Install Desktop + CLI, or launch right now.</h2>
-          <p class="section-desc">
-            Run the macOS installer for both the native GPUI app and the <code>adobesucks</code> command-line tool,
-            compile from source with Cargo, or jump straight into Web Studio.
-          </p>
-        </div>
-
-        <div class="install-grid">
-          <!-- macOS App + CLI -->
-          <div class="install-card is-featured">
-            <div class="install-top">
-              <div class="install-head">
-                <h3 class="install-title">macOS App + CLI</h3>
-                <span class="badge badge-accent">Recommended</span>
-              </div>
-              <p class="install-desc">
-                Installs <code>/Applications/adobesucks.app</code> and automatically links the
-                <code>adobesucks</code> CLI onto your <code>PATH</code>.
-              </p>
-            </div>
-            <div>
-              <div class="code-block">
-                <pre>./scripts/install_macos.sh</pre>
-                <button
-                  type="button"
-                  class="copy-btn"
-                  data-copy="./scripts/install_macos.sh"
-                  aria-label="Copy macOS install command"
-                >
-                  <span>Copy</span>
-                </button>
-              </div>
-              <p class="install-note">
-                Already installed the app? Run <code>adobesucks install-cli</code> anytime to link or repair the CLI symlink.
-              </p>
-            </div>
-          </div>
-
-          <!-- Build from Source -->
-          <div class="install-card">
-            <div class="install-top">
-              <div class="install-head">
-                <h3 class="install-title">Build with Rust / Cargo</h3>
-                <span class="badge">Source</span>
-              </div>
-              <p class="install-desc">
-                Build the native GPUI desktop binary and headless CLI directly from the workspace with Cargo.
-              </p>
-            </div>
-            <div>
-              <div class="code-block">
-                <pre>cargo build --release</pre>
-                <button
-                  type="button"
-                  class="copy-btn"
-                  data-copy="cargo build --release"
-                  aria-label="Copy Cargo build command"
-                >
-                  <span>Copy</span>
-                </button>
-              </div>
-              <p class="install-note">
-                Outputs the optimized binary to <code>target/release/adobesucks</code>.
-              </p>
-            </div>
-          </div>
-
-          <!-- Instant Web Studio -->
-          <div class="install-card">
-            <div class="install-top">
-              <div class="install-head">
-                <h3 class="install-title">WebAssembly Studio</h3>
-                <span class="badge badge-ok">Zero Install</span>
-              </div>
-              <p class="install-desc">
-                Open the full PDF studio in any modern browser. Runs 100% locally in WebAssembly &mdash;
-                ideal on locked-down machines or quick one-off jobs.
-              </p>
-            </div>
-            <div>
-              <a href="./app.html" class="btn btn-primary" style="width: 100%;">
-                <span>Open Web Studio</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M5 12h14" />
-                  <path d="m12 5 7 7-7 7" />
-                </svg>
-              </a>
-              <p class="install-note">
-                Or drop a PDF onto the hero card above to jump straight into editing.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-  </main>
-
-  <!-- Footer -->
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <div class="footer-left">
-        <a href="#" class="brand">
-          <img src="./assets/logo.png" alt="adobesucks logo" class="brand-logo" width="24" height="24" />
+    <!-- Top Toolbar -->
+    <header class="toolbar" role="toolbar" aria-label="PDF Studio Toolbar">
+      <div class="toolbar-group">
+        <a class="brand-link" href="/" title="Back to adobesucks home">
+          <img class="brand-logo" src="./assets/logo.png" alt="" onerror="this.style.display='none'">
           <span class="brand-name">adobesucks</span>
+          <span class="pill-wasm">WASM</span>
         </a>
-        <p class="footer-copy">100% local Rust + WebAssembly PDF tools. No subscriptions. No uploads.</p>
+        <a class="btn btn-ghost btn-sm" href="./about/" title="About adobesucks &amp; Desktop Downloads">About</a>
+        <button id="btn-toggle-left" class="btn btn-ghost btn-icon" type="button" title="Toggle left sidebar" aria-label="Toggle left sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
       </div>
 
-      <div class="footer-links">
-        <a href="#features">Features</a>
-        <a href="#cli">CLI</a>
-        <a href="#compare">Desktop vs Web</a>
-        <a href="#privacy">Privacy</a>
-        <a href="#install">Install</a>
-        <a href="./about/">About</a>
-        <a href="./app.html">Launch Web App</a>
+      <div class="toolbar-divider"></div>
+
+      <!-- File & Sample Group -->
+      <div class="toolbar-group">
+        <button id="btn-open" class="btn" type="button" title="Open a local PDF file">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <span>Open PDF</span>
+        </button>
+        <button id="btn-merge" class="btn" type="button" title="Merge multiple PDFs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          <span>Merge</span>
+        </button>
+        <select id="select-sample" class="toolbar-select" aria-label="Load sample PDF">
+          <option value="">Samples…</option>
+          <option value="locked">Locked PDF</option>
+          <option value="xfa">Dynamic XFA Form</option>
+          <option value="portfolio">PDF Portfolio</option>
+          <option value="form">Interactive Form</option>
+          <option value="simple">Simple 3-Page Demo</option>
+        </select>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <!-- De-Adobe Group -->
+      <div class="toolbar-group" aria-label="De-Adobe Actions">
+        <button id="btn-strip" class="btn btn-warn-soft" type="button" disabled title="Strip all Adobe security restrictions, locks, DocMDP, UR3, and read-only bits">
+          <span>Strip Locks</span>
+        </button>
+        <button id="btn-nuke" class="btn btn-danger-soft" type="button" disabled title="Nuke PDF: rasterize clean pages while preserving signed signatures and restoring editable form fields">
+          <span>Nuke PDF</span>
+        </button>
+        <button id="btn-xfa" class="btn" type="button" disabled title="Convert Adobe Dynamic XFA to standard AcroForm PDF">
+          <span>Convert XFA</span>
+        </button>
+        <button id="btn-portfolio" class="btn" type="button" disabled title="Flatten PDF Portfolio into a standard bookmarked PDF">
+          <span>Flatten Portfolio</span>
+        </button>
+        <button id="btn-auto-deadobe" class="btn btn-ok-soft" type="button" disabled title="Automatically run all applicable de-Adobe fixes">
+          <span>Auto De-Adobe</span>
+        </button>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <!-- Tools Group -->
+      <div class="toolbar-group" aria-label="PDF Tools">
+        <button id="btn-watermark" class="btn btn-ghost" type="button" disabled title="Add diagonal watermark">Watermark</button>
+        <button id="btn-bates" class="btn btn-ghost" type="button" disabled title="Add Bates numbering">Bates</button>
+        <button id="btn-split" class="btn btn-ghost" type="button" disabled title="Split or extract page range">Split</button>
+        <button id="btn-search-focus" class="btn btn-ghost btn-icon" type="button" disabled title="Search text (Ctrl/Cmd+K or /)" aria-label="Search text">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+      </div>
+
+      <div class="toolbar-spacer"></div>
+
+      <!-- Zoom & Navigation -->
+      <div class="toolbar-group" aria-label="Zoom controls">
+        <button id="btn-zoom-out" class="btn btn-ghost btn-icon" type="button" disabled title="Zoom out (-)" aria-label="Zoom out">&minus;</button>
+        <span id="zoom-label" class="zoom-label">100%</span>
+        <button id="btn-zoom-in" class="btn btn-ghost btn-icon" type="button" disabled title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button id="btn-zoom-fit" class="btn btn-ghost btn-sm" type="button" disabled title="Fit page to viewport">Fit</button>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <div class="toolbar-group" aria-label="Page navigation">
+        <button id="btn-prev-page" class="btn btn-ghost btn-icon" type="button" disabled title="Previous page (Left Arrow)" aria-label="Previous page">&#8249;</button>
+        <span class="nav-readout">
+          <input id="input-page-num" class="page-jump-input" type="number" min="1" value="1" disabled aria-label="Current page number">
+          <span>/</span>
+          <span id="total-pages-label">0</span>
+        </span>
+        <button id="btn-next-page" class="btn btn-ghost btn-icon" type="button" disabled title="Next page (Right Arrow)" aria-label="Next page">&#8250;</button>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <!-- Export & Right Sidebar -->
+      <div class="toolbar-group">
+        <button id="btn-download" class="btn btn-primary" type="button" disabled title="Download edited PDF">
+          <span id="dirty-dot" class="dirty-dot hidden" title="Unsaved changes"></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Download PDF</span>
+        </button>
+        <button id="btn-toggle-right" class="btn btn-ghost btn-icon" type="button" title="Toggle right inspector" aria-label="Toggle right inspector">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Smart Contextual Banner -->
+    <section id="context-banner" class="context-banner hidden" aria-live="polite">
+      <div class="context-banner-info">
+        <span class="context-banner-title">Adobe restrictions detected</span>
+        <div id="context-banner-badges" class="context-banner-badges"></div>
+      </div>
+      <div id="context-banner-actions" class="context-banner-actions"></div>
+    </section>
+
+    <!-- 3-Pane Studio Workspace -->
+    <main id="workspace" class="workspace">
+      <!-- Left Sidebar -->
+      <aside class="sidebar sidebar-left" aria-label="Document Navigation">
+        <div class="sidebar-tabs" role="tablist">
+          <button class="sidebar-tab active" data-left-tab="pages" role="tab" aria-selected="true" type="button">
+            <span>Pages</span>
+            <span id="tab-count-pages" class="tab-count">0</span>
+          </button>
+          <button class="sidebar-tab" data-left-tab="attachments" role="tab" aria-selected="false" type="button">
+            <span>Files</span>
+            <span id="tab-count-files" class="tab-count">0</span>
+          </button>
+          <button class="sidebar-tab" data-left-tab="search" role="tab" aria-selected="false" type="button">
+            <span>Search</span>
+          </button>
+        </div>
+
+        <!-- Pages Panel -->
+        <div id="left-panel-pages" class="sidebar-panel">
+          <div class="panel-header-row">
+            <span class="panel-section-title">Thumbnails</span>
+            <button id="btn-insert-blank" class="btn btn-sm" type="button" disabled title="Insert blank Letter page after current page">+ Blank Page</button>
+          </div>
+          <div id="thumb-list" class="thumb-list">
+            <div class="empty-note">Open a PDF to view and organize pages.</div>
+          </div>
+        </div>
+
+        <!-- Attachments Panel -->
+        <div id="left-panel-attachments" class="sidebar-panel hidden">
+          <div class="panel-header-row">
+            <span class="panel-section-title">Embedded Files</span>
+          </div>
+          <div id="attachment-list" class="attachment-list">
+            <div class="empty-note">No embedded attachments found.</div>
+          </div>
+        </div>
+
+        <!-- Search Panel -->
+        <div id="left-panel-search" class="sidebar-panel hidden">
+          <div class="search-controls">
+            <div class="search-input-row">
+              <input id="search-input" class="text-input" type="search" placeholder="Search document text…" disabled>
+              <button id="btn-run-search" class="btn btn-sm" type="button" disabled>Go</button>
+            </div>
+            <label class="checkbox-row">
+              <input id="search-case-sensitive" type="checkbox">
+              <span>Case sensitive</span>
+            </label>
+          </div>
+          <div id="search-summary" class="panel-section-title"></div>
+          <div id="search-results" class="search-results">
+            <div class="empty-note">Enter text to search across all pages.</div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center Viewport -->
+      <section class="viewport" aria-label="PDF Canvas Viewport">
+        <!-- Empty / Welcome State -->
+        <div id="welcome-view" class="welcome-view">
+          <div class="welcome-card">
+            <div id="welcome-dropzone" class="dropzone">
+              <div class="dropzone-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </div>
+              <h1 class="dropzone-title">Drop any PDF here to unlock &amp; edit</h1>
+              <p class="dropzone-sub">
+                Strip Adobe security locks, convert dynamic XFA forms, flatten PDF portfolios, fill forms, and export clean PDFs directly in your browser.
+              </p>
+              <div class="dropzone-actions">
+                <button id="btn-welcome-open" class="btn btn-primary" type="button">Open PDF from Disk</button>
+                <button id="btn-welcome-merge" class="btn" type="button">Merge Multiple PDFs</button>
+              </div>
+              <div class="privacy-badge">
+                <span>&#128274;</span>
+                <span>100% local in WebAssembly &mdash; files never leave your device</span>
+              </div>
+            </div>
+
+            <div class="samples-heading">
+              <span>Or try a built-in fixture</span>
+              <span id="engine-version-label">Loading WASM…</span>
+            </div>
+
+            <div class="sample-grid">
+              <button class="sample-card" type="button" data-sample-kind="locked">
+                <div class="sample-card-top">
+                  <span class="sample-card-title">Locked PDF</span>
+                  <span class="badge badge-danger">DRM / Locks</span>
+                </div>
+                <span class="sample-card-desc">Owner restrictions, DocMDP lock, usage rights &amp; read-only fields ready to strip or nuke.</span>
+              </button>
+
+              <button class="sample-card" type="button" data-sample-kind="xfa">
+                <div class="sample-card-top">
+                  <span class="sample-card-title">Dynamic XFA Form</span>
+                  <span class="badge badge-warn">XFA</span>
+                </div>
+                <span class="sample-card-desc">Adobe LiveCycle XFA form that normally says &ldquo;Please wait&hellip;&rdquo; — convert to standard AcroForm.</span>
+              </button>
+
+              <button class="sample-card" type="button" data-sample-kind="portfolio">
+                <div class="sample-card-top">
+                  <span class="sample-card-title">PDF Portfolio</span>
+                  <span class="badge badge-warn">Collection</span>
+                </div>
+                <span class="sample-card-desc">Multi-file PDF portfolio container — inspect attachments or flatten into one bookmarked PDF.</span>
+              </button>
+
+              <button class="sample-card" type="button" data-sample-kind="form">
+                <div class="sample-card-top">
+                  <span class="sample-card-title">Interactive Form</span>
+                  <span class="badge badge-ok">AcroForm</span>
+                </div>
+                <span class="sample-card-desc">Editable text fields, checkboxes, dropdowns, radios, and signature blocks with live preview.</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Document Canvas -->
+        <div id="canvas-stage" class="canvas-stage hidden">
+          <div class="canvas-frame">
+            <canvas id="pdf-canvas"></canvas>
+          </div>
+        </div>
+
+        <!-- Bottom Statusbar -->
+        <footer id="viewport-statusbar" class="viewport-statusbar">
+          <span id="status-filename" class="status-filename">No document loaded</span>
+          <span id="status-meta" class="status-meta"></span>
+        </footer>
+      </section>
+
+      <!-- Right Inspector -->
+      <aside class="sidebar sidebar-right" aria-label="Document Inspector">
+        <div class="sidebar-tabs" role="tablist">
+          <button class="sidebar-tab active" data-right-tab="health" role="tab" aria-selected="true" type="button">Health</button>
+          <button class="sidebar-tab" data-right-tab="forms" role="tab" aria-selected="false" type="button">
+            <span>Forms</span>
+            <span id="tab-count-forms" class="tab-count">0</span>
+          </button>
+          <button class="sidebar-tab" data-right-tab="text" role="tab" aria-selected="false" type="button">Text</button>
+        </div>
+
+        <!-- Health Panel -->
+        <div id="right-panel-health" class="sidebar-panel">
+          <div class="empty-note">Load a PDF to inspect security, XFA, portfolio, and metadata diagnostics.</div>
+        </div>
+
+        <!-- Forms Panel -->
+        <div id="right-panel-forms" class="sidebar-panel hidden">
+          <div class="empty-note">No form fields detected in this document.</div>
+        </div>
+
+        <!-- Text Panel -->
+        <div id="right-panel-text" class="sidebar-panel hidden">
+          <div class="panel-header-row">
+            <span id="text-page-heading" class="panel-section-title">Page Text</span>
+            <button id="btn-copy-text" class="btn btn-sm" type="button" disabled>Copy</button>
+          </div>
+          <pre id="extracted-text-box" class="extracted-text-box">No document loaded.</pre>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Full-Window Drag-and-Drop Overlay -->
+  <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-overlay-box">
+      <h2>Drop PDF to Open</h2>
+      <p>Processed 100% locally in WebAssembly</p>
+    </div>
+  </div>
+
+  <!-- Modal: Nuke PDF -->
+  <div id="modal-nuke" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-nuke-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modal-nuke-title" class="modal-title">Nuke PDF</h2>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-nuke" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">
+          Rasterizes pages into a fresh, restriction-free PDF while preserving already-signed signature visuals and optionally restoring editable form fields and unsigned signature blocks.
+        </p>
+        <div class="field-group">
+          <span class="field-label">Rasterization DPI</span>
+          <div class="dpi-options">
+            <label class="dpi-option">
+              <input type="radio" name="nuke-dpi" value="150">
+              <span class="dpi-val">150 DPI</span>
+              <span class="dpi-sub">Smaller file</span>
+            </label>
+            <label class="dpi-option">
+              <input type="radio" name="nuke-dpi" value="200" checked>
+              <span class="dpi-val">200 DPI</span>
+              <span class="dpi-sub">Balanced</span>
+            </label>
+            <label class="dpi-option">
+              <input type="radio" name="nuke-dpi" value="300">
+              <span class="dpi-val">300 DPI</span>
+              <span class="dpi-sub">Print sharp</span>
+            </label>
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input id="nuke-restore-fields" type="checkbox" checked>
+          <span>Restore interactive form fields &amp; values</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="nuke-restore-sigs" type="checkbox" checked>
+          <span>Restore unsigned signature blocks</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="modal-nuke" type="button">Cancel</button>
+        <button id="btn-confirm-nuke" class="btn btn-primary" type="button">Run Nuke Pipeline</button>
       </div>
     </div>
-  </footer>
+  </div>
 
-  <script src="./js/landing.js"></script>
+  <!-- Modal: Merge PDFs -->
+  <div id="modal-merge" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-merge-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modal-merge-title" class="modal-title">Merge PDFs</h2>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-merge" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="panel-header-row">
+          <span class="field-label">Selected files (in merge order)</span>
+          <button id="btn-merge-add-files" class="btn btn-sm" type="button">+ Add PDFs</button>
+        </div>
+        <div id="merge-file-list" class="merge-list">
+          <div class="empty-note">Add two or more PDF files to combine them into one document.</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="modal-merge" type="button">Cancel</button>
+        <button id="btn-confirm-merge" class="btn btn-primary" type="button" disabled>Merge &amp; Open</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Watermark -->
+  <div id="modal-watermark" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-watermark-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modal-watermark-title" class="modal-title">Add Watermark</h2>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-watermark" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-group">
+          <label class="field-label" for="wm-text">Watermark Text</label>
+          <input id="wm-text" class="text-input" type="text" value="CONFIDENTIAL" placeholder="Enter watermark text">
+        </div>
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="wm-size">Font Size (pt)</label>
+            <input id="wm-size" class="text-input" type="number" min="8" max="200" value="48">
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="wm-rotation">Rotation (deg)</label>
+            <input id="wm-rotation" class="text-input" type="number" min="-180" max="180" value="45">
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="wm-opacity">Opacity (<span id="wm-opacity-val">25%</span>)</label>
+          <input id="wm-opacity" type="range" min="0.05" max="1" step="0.05" value="0.25">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="modal-watermark" type="button">Cancel</button>
+        <button id="btn-confirm-watermark" class="btn btn-primary" type="button">Apply Watermark</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Bates Numbering -->
+  <div id="modal-bates" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-bates-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modal-bates-title" class="modal-title">Bates Numbering</h2>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-bates" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="bates-prefix">Prefix</label>
+            <input id="bates-prefix" class="text-input" type="text" value="DOC-">
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="bates-suffix">Suffix</label>
+            <input id="bates-suffix" class="text-input" type="text" value="">
+          </div>
+        </div>
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="bates-start">Start Number</label>
+            <input id="bates-start" class="text-input" type="number" min="0" value="1">
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="bates-digits">Digits</label>
+            <input id="bates-digits" class="text-input" type="number" min="1" max="12" value="6">
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="bates-position">Position</label>
+          <select id="bates-position" class="select-input">
+            <option value="bottom-right" selected>Bottom Right</option>
+            <option value="bottom-center">Bottom Center</option>
+            <option value="bottom-left">Bottom Left</option>
+            <option value="top-right">Top Right</option>
+            <option value="top-center">Top Center</option>
+            <option value="top-left">Top Left</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="modal-bates" type="button">Cancel</button>
+        <button id="btn-confirm-bates" class="btn btn-primary" type="button">Apply Bates Numbers</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Split / Extract Page Range -->
+  <div id="modal-split" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-split-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modal-split-title" class="modal-title">Split / Extract Pages</h2>
+        <button class="btn btn-ghost btn-icon" data-close-modal="modal-split" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">Extract an inclusive 1-based page range into a separate PDF.</p>
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="split-start">Start Page</label>
+            <input id="split-start" class="text-input" type="number" min="1" value="1">
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="split-end">End Page</label>
+            <input id="split-end" class="text-input" type="number" min="1" value="1">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="modal-split" type="button">Cancel</button>
+        <button id="btn-split-open" class="btn" type="button">Open Extracted</button>
+        <button id="btn-split-download" class="btn btn-primary" type="button">Download Range</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="assertive">
+    <div class="loading-card">
+      <span class="spinner" aria-hidden="true"></span>
+      <span id="loading-message">Working…</span>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>
