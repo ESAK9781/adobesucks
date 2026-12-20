@@ -70,13 +70,23 @@
         <button id="btn-auto-deadobe" class="btn btn-ok-soft" type="button" disabled title="Automatically run all applicable de-Adobe fixes">
           <span>Auto De-Adobe</span>
         </button>
+        <button id="btn-lock-toggle" class="btn btn-ghost" type="button" disabled title="Lock or unlock this PDF (sets read-only permissions)">
+          <span id="lock-toggle-label">Lock PDF</span>
+        </button>
       </div>
 
       <div class="toolbar-divider"></div>
 
-      <!-- Tools Group -->
-      <div class="toolbar-group" aria-label="PDF Tools">
-        <button id="btn-tool-text" class="btn btn-ghost" type="button" disabled title="Add text directly on the PDF canvas (T)" aria-pressed="false">Add Text</button>
+      <!-- Undo / Redo & Tools Group -->
+      <div class="toolbar-group" aria-label="Edit and PDF Tools">
+        <button id="btn-undo" class="btn btn-ghost btn-icon" type="button" disabled title="Undo (Ctrl/Cmd+Z)" aria-label="Undo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+        </button>
+        <button id="btn-redo" class="btn btn-ghost btn-icon" type="button" disabled title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+        </button>
+        <button id="btn-tool-edit-text" class="btn btn-ghost" type="button" disabled title="Click any existing text on the PDF to edit or erase it (E)" aria-pressed="false">Edit Text</button>
+        <button id="btn-tool-text" class="btn btn-ghost" type="button" disabled title="Add new text anywhere on the PDF canvas (T)" aria-pressed="false">Add Text</button>
         <button id="btn-watermark" class="btn btn-ghost" type="button" disabled title="Add diagonal watermark">Watermark</button>
         <button id="btn-bates" class="btn btn-ghost" type="button" disabled title="Add Bates numbering">Bates</button>
         <button id="btn-split" class="btn btn-ghost" type="button" disabled title="Split or extract page range">Split</button>
@@ -123,6 +133,12 @@
     </header>
 
     <!-- Smart Contextual Banner -->
+    <!-- Engine Loading Banner -->
+    <div id="engine-loading-bar" class="engine-loading-bar" role="status" aria-live="polite">
+      <span class="engine-loading-spinner" aria-hidden="true"></span>
+      <span id="engine-loading-text">Loading WebAssembly PDF engine… Actions will activate automatically in a moment.</span>
+    </div>
+
     <section id="context-banner" class="context-banner hidden" aria-live="polite">
       <div class="context-banner-info">
         <span class="context-banner-title">Adobe restrictions detected</span>
@@ -214,7 +230,7 @@
 
             <div class="samples-heading">
               <span>Or try a built-in fixture</span>
-              <span id="engine-version-label">Loading WASM…</span>
+              <span id="engine-version-label" class="engine-status-pill is-loading">Loading WebAssembly engine…</span>
             </div>
 
             <div class="sample-grid">
@@ -263,7 +279,10 @@
 
         <!-- Bottom Statusbar -->
         <footer id="viewport-statusbar" class="viewport-statusbar">
-          <span id="status-filename" class="status-filename">No document loaded</span>
+          <div class="statusbar-left">
+            <span id="status-filename" class="status-filename">No document loaded</span>
+            <span id="lock-status-pill" class="lock-status-pill hidden" aria-live="polite"></span>
+          </div>
           <span id="status-meta" class="status-meta"></span>
         </footer>
       </section>

@@ -1063,15 +1063,17 @@ impl AdobeSucksApp {
 
     pub(crate) fn undo_redo(&mut self, redo: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.state.current_tab_mut() else { return };
-        let entry = if redo { tab.redo_stack.pop() } else { tab.undo_stack.pop() };
-        let Some(entry) = entry else { return };
-        let snapshot = crate::state::UndoEntry { label: entry.label.clone(), pdf_bytes: tab.doc.raw_bytes.clone() };
-        if redo {
-            tab.undo_stack.push(snapshot);
+        let cur_bytes = tab.doc.raw_bytes.clone();
+        let cur_page = tab.current_page;
+        let entry = if redo {
+            tab.history.redo(cur_bytes, cur_page)
         } else {
-            tab.redo_stack.push(snapshot);
-        }
+            tab.history.undo(cur_bytes, cur_page)
+        };
+        let Some(entry) = entry else { return };
         crate::restore_bytes(tab, entry.pdf_bytes.as_ref().clone());
+        let max_page = tab.page_infos.len().saturating_sub(1);
+        tab.current_page = entry.page_index.min(max_page);
         tab.doc.dirty = tab.differs_from_saved();
         // Selection / edit state refers to objects that may no longer exist.
         tab.selected_annotation_id = None;

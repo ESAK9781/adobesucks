@@ -208,9 +208,8 @@ pub struct DocumentTab {
     pub dismissed_xfa_banner: bool,
     pub dismissed_portfolio_banner: bool,
 
-    /// Undo / Redo stacks.
-    pub undo_stack: Vec<UndoEntry>,
-    pub redo_stack: Vec<UndoEntry>,
+    /// Shared Rust Undo / Redo history engine (from `pdf-engine`).
+    pub history: pdf_engine::UndoHistory,
 
     // ---- panels (sidebar / inspector) ----
     /// Pages selected in the Pages sidebar (0-based).
@@ -276,8 +275,7 @@ impl DocumentTab {
             dismissed_lock_banner: false,
             dismissed_xfa_banner: false,
             dismissed_portfolio_banner: false,
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
+            history: pdf_engine::UndoHistory::default(),
             selected_pages: BTreeSet::new(),
             page_anchor: None,
             collapsed_outline: HashSet::new(),
@@ -369,14 +367,7 @@ impl DocumentTab {
 
     /// Push the current document bytes onto the undo stack before mutating.
     pub fn push_undo(&mut self, label: impl Into<String>) {
-        self.undo_stack.push(UndoEntry {
-            label: label.into(),
-            pdf_bytes: self.doc.raw_bytes.clone(),
-        });
-        if self.undo_stack.len() > 30 {
-            self.undo_stack.remove(0);
-        }
-        self.redo_stack.clear();
+        self.history.push(label, self.doc.raw_bytes.clone(), self.current_page);
     }
 }
 
@@ -608,6 +599,8 @@ pub enum UiAction {
     CloseChoicePopup,
     /// Manually trigger a background check + install for updates from GitHub Releases.
     CheckForUpdates,
+    /// Activate a read-only / DocMDP lock on the active PDF (reversible via Strip Locks or Undo).
+    LockDocument,
 }
 
 /// Option popup anchored under a dropdown / list box field.

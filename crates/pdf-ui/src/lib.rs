@@ -500,7 +500,7 @@ impl AdobeSucksApp {
             }
             Err(e) => {
                 // Roll back to the snapshot we just pushed.
-                if let Some(entry) = tab.undo_stack.pop() {
+                if let Some(entry) = tab.history.pop_last() {
                     restore_bytes(tab, entry.pdf_bytes.as_ref().clone());
                 }
                 self.error(format!("{label} failed"), e, cx);
@@ -747,7 +747,7 @@ impl AdobeSucksApp {
                         self.toast(ToastKind::Success, "All locks stripped", Some(detail), cx);
                     }
                     Err(e) => {
-                        if let Some(entry) = tab.undo_stack.pop() {
+                        if let Some(entry) = tab.history.pop_last() {
                             restore_bytes(tab, entry.pdf_bytes.as_ref().clone());
                         }
                         self.error("Strip locks failed", e, cx);
@@ -966,6 +966,21 @@ impl AdobeSucksApp {
                     cx,
                 );
                 self.spawn_update_check(true, true, cx);
+            }
+            UiAction::LockDocument => {
+                if let Some(locked) =
+                    self.edit_tab("Lock PDF", cx, |doc| pdf_engine::security::apply_pdf_lock(&mut doc.doc))
+                {
+                    if let Some(tab) = self.state.current_tab_mut() {
+                        tab.dismissed_lock_banner = false;
+                    }
+                    self.toast(
+                        ToastKind::Warning,
+                        "PDF locked",
+                        Some(format!("Marked {locked} form field(s) read-only and added a DocMDP lock.")),
+                        cx,
+                    );
+                }
             }
             UiAction::CloseModal => {
                 self.state.active_modal = ModalKind::None;

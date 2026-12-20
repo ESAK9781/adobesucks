@@ -5,11 +5,17 @@ set -euo pipefail
 #   - adobesucks.app + CLI symlink (required)
 #   - Finder Quick Actions: Open, Merge, Nuke, Remove Locks (optional, checked by default)
 #
-# Usage: ./scripts/packaging/build_macos_pkg.sh <binary_path> <version> <out_pkg_path>
+# Usage: ./scripts/packaging/build_macos_pkg.sh <binary_path> <version> <out_pkg_path> [arch]
 
 BINARY_PATH="$1"
 VERSION="$2"
 OUT_PKG="$3"
+ARCH="${4:-arm64}"
+if [[ "$ARCH" == "arm64" ]]; then
+  HOST_ARCHS="arm64"
+else
+  HOST_ARCHS="x86_64,arm64"
+fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 WORK_DIR="$(mktemp -d)"
@@ -170,7 +176,7 @@ cat > "${WORK_DIR}/distribution.xml" <<XML
 <installer-gui-script minSpecVersion="2">
     <title>adobesucks ${VERSION}</title>
     <welcome file="welcome.html"/>
-    <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <options customize="allow" require-scripts="false" hostArchitectures="${HOST_ARCHS}"/>
     <choices-outline>
         <line choice="core"/>
         <line choice="finder_open"/>

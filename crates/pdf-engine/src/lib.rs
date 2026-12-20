@@ -2,6 +2,7 @@ pub mod annotations;
 pub mod fixtures;
 pub(crate) mod fontmetrics;
 pub mod forms;
+pub mod history;
 pub mod nuke;
 pub mod pages;
 pub mod portfolio;
@@ -12,6 +13,7 @@ pub mod textsel;
 pub mod types;
 pub mod xfa;
 
+pub use history::{UndoEntry, UndoHistory};
 pub use types::*;
 
 use lopdf::Document;

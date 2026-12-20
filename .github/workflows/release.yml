@@ -110,10 +110,15 @@ jobs:
         shell: bash
         run: |
           chmod +x scripts/packaging/build_macos_pkg.sh
+          PKG_ARCH="arm64"
+          if [[ "${{ matrix.target }}" == x86_64-* ]]; then
+            PKG_ARCH="x86_64"
+          fi
           ./scripts/packaging/build_macos_pkg.sh \
             "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" \
             "${RELEASE_VERSION}" \
-            "dist/${{ matrix.installer_name }}"
+            "dist/${{ matrix.installer_name }}" \
+            "${PKG_ARCH}"
 
       - name: Build Linux Installer Wizard (.run)
         if: runner.os == 'Linux'

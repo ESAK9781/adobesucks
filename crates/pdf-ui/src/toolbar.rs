@@ -450,8 +450,8 @@ fn render_ribbon(state: &WorkspaceState, dispatch: &ActionDispatcher, width: f32
     let active_tab = state.current_tab();
 
     let has_doc = active_tab.is_some();
-    let can_undo = active_tab.is_some_and(|t| !t.undo_stack.is_empty());
-    let can_redo = active_tab.is_some_and(|t| !t.redo_stack.is_empty());
+    let can_undo = active_tab.is_some_and(|t| t.history.can_undo());
+    let can_redo = active_tab.is_some_and(|t| t.history.can_redo());
     let is_dirty = active_tab.is_some_and(|t| t.doc.dirty);
     let is_locked = active_tab.is_some_and(|t| t.security.has_any_restrictions());
     let sign_page = active_tab.map(|t| t.current_page).unwrap_or(0);

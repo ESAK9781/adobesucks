@@ -1158,6 +1158,54 @@ pub fn add_bates_numbers(doc: &mut Document, opts: &BatesOptions) -> PdfResult<(
     Ok(())
 }
 
+/// Cover an existing text region with an opaque white box and draw replacement Helvetica text
+/// (rudimentary in-place PDF text editing). Passing empty `new_text` erases the region.
+pub fn replace_text_region(
+    doc: &mut Document,
+    page_index: usize,
+    rect: PdfRect,
+    new_text: &str,
+    font_size: f32,
+) -> PdfResult<()> {
+    let pid = page_id_at(doc, page_index)?;
+    let size = if font_size.is_finite() && font_size > 0.0 {
+        font_size.clamp(6.0, 72.0)
+    } else {
+        (rect.height() * 0.85).clamp(6.0, 72.0)
+    };
+    let pad = 1.5_f32;
+    let bx = rect.x1.min(rect.x2) - pad;
+    let by = rect.y1.min(rect.y2) - pad;
+    let bw = (rect.width() + pad * 2.0).max(4.0);
+    let bh = (rect.height() + pad * 2.0).max(size + 2.0);
+
+    let mut content = format!(
+        "q\n1 1 1 rg\n{} {} {} {} re f\n",
+        fmt_num(bx),
+        fmt_num(by),
+        fmt_num(bw),
+        fmt_num(bh),
+    );
+
+    if !new_text.is_empty() {
+        let font_id = doc.add_object(Object::Dictionary(helvetica_font_dict()));
+        let font = add_page_resource(doc, pid, b"Font", "AdEditF", Object::Reference(font_id))?;
+        let tx = rect.x1.min(rect.x2);
+        let ty = rect.y1.min(rect.y2) + (rect.height() - size).max(0.0) * 0.25;
+        content.push_str(&format!(
+            "0.08 0.08 0.1 rg\nBT\n/{font} {} Tf\n1 0 0 1 {} {} Tm\n{} Tj\nET\n",
+            fmt_num(size),
+            fmt_num(tx),
+            fmt_num(ty),
+            pdf_literal(new_text),
+        ));
+    }
+
+    content.push_str("Q\n");
+    wrap_and_append_content(doc, pid, content.into_bytes())?;
+    Ok(())
+}
+
 /// Unused-import guard for `StringFormat` (kept for helper symmetry).
 #[allow(dead_code)]
 pub(crate) fn hex_string(bytes: &[u8]) -> Object {

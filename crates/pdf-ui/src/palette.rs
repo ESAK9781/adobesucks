@@ -224,6 +224,12 @@ pub static COMMANDS: &[CommandItem] = &[
         keywords: "update upgrade version release github self-update",
     },
     CommandItem {
+        id: "security.lock",
+        title: "Lock PDF (Read-Only)",
+        category: "Security",
+        keywords: "lock protect readonly permissions docmdp restrict",
+    },
+    CommandItem {
         id: "fixture.form",
         title: "Load Sample Fixture: Interactive Form",
         category: "Sample",
@@ -422,6 +428,7 @@ pub fn action_for_command(id: &str, state: &WorkspaceState) -> UiAction {
         "view.toggle_inspector" => UiAction::ToggleRightInspector,
         "view.shortcuts" => UiAction::OpenModal(ModalKind::ShortcutsHelp),
         "app.check_updates" => UiAction::CheckForUpdates,
+        "security.lock" => UiAction::LockDocument,
         "fixture.form" => UiAction::NewSampleDocument("form".to_string()),
         "fixture.locked" => UiAction::NewSampleDocument("locked".to_string()),
         "fixture.xfa" => UiAction::NewSampleDocument("xfa".to_string()),

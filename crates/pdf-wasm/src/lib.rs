@@ -72,10 +72,46 @@ impl RenderedPageBuffer {
     }
 }
 
-/// Stateful in-browser PDF document backed by `pdf-engine`.
+/// Stateful in-browser PDF document backed by `pdf-engine` with shared Rust Undo/Redo history.
 #[wasm_bindgen]
 pub struct WasmPdfDoc {
     doc: PdfDocument,
+    original_bytes: std::sync::Arc<Vec<u8>>,
+    current_page: usize,
+    history: pdf_engine::UndoHistory,
+}
+
+impl WasmPdfDoc {
+    fn with_undo<T>(
+        &mut self,
+        label: &str,
+        page: usize,
+        coalesce_key: Option<&str>,
+        f: impl FnOnce(&mut PdfDocument) -> Result<T, JsValue>,
+    ) -> Result<T, JsValue> {
+        let snap = self.doc.raw_bytes.clone();
+        let was_dirty = self.doc.dirty;
+        let pushed = match coalesce_key {
+            Some(key) => self.history.push_coalesced(key, label, snap.clone(), page),
+            None => {
+                self.history.push(label, snap.clone(), page);
+                true
+            }
+        };
+        match f(&mut self.doc) {
+            Ok(v) => Ok(v),
+            Err(err) => {
+                if pushed {
+                    self.history.pop_last();
+                }
+                if let Ok(mut restored) = PdfDocument::from_bytes((*snap).clone()) {
+                    restored.dirty = was_dirty;
+                    self.doc = restored;
+                }
+                Err(err)
+            }
+        }
+    }
 }
 
 #[wasm_bindgen]
@@ -84,7 +120,58 @@ impl WasmPdfDoc {
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: &[u8]) -> Result<WasmPdfDoc, JsValue> {
         let doc = PdfDocument::from_bytes(bytes.to_vec()).map_err(js_err)?;
-        Ok(Self { doc })
+        let original_bytes = doc.raw_bytes.clone();
+        Ok(Self {
+            doc,
+            original_bytes,
+            current_page: 0,
+            history: pdf_engine::UndoHistory::default(),
+        })
+    }
+
+    /// Record the currently viewed 0-based page so Undo returns the user to the right page.
+    pub fn set_current_page(&mut self, page_index: usize) {
+        self.current_page = page_index;
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    pub fn undo_label(&self) -> Option<String> {
+        self.history.undo_label().map(str::to_string)
+    }
+
+    pub fn redo_label(&self) -> Option<String> {
+        self.history.redo_label().map(str::to_string)
+    }
+
+    /// Undo the last edit, returning the restored 0-based page index (or `undefined` if nothing to undo).
+    pub fn undo(&mut self, current_page: usize) -> Result<Option<usize>, JsValue> {
+        let Some(entry) = self.history.undo(self.doc.raw_bytes.clone(), current_page) else {
+            return Ok(None);
+        };
+        let mut restored = PdfDocument::from_bytes((*entry.pdf_bytes).clone()).map_err(js_err)?;
+        restored.dirty = restored.raw_bytes.as_slice() != self.original_bytes.as_slice();
+        self.current_page = entry.page_index;
+        self.doc = restored;
+        Ok(Some(entry.page_index))
+    }
+
+    /// Redo the last undone edit, returning the restored 0-based page index (or `undefined` if nothing to redo).
+    pub fn redo(&mut self, current_page: usize) -> Result<Option<usize>, JsValue> {
+        let Some(entry) = self.history.redo(self.doc.raw_bytes.clone(), current_page) else {
+            return Ok(None);
+        };
+        let mut restored = PdfDocument::from_bytes((*entry.pdf_bytes).clone()).map_err(js_err)?;
+        restored.dirty = restored.raw_bytes.as_slice() != self.original_bytes.as_slice();
+        self.current_page = entry.page_index;
+        self.doc = restored;
+        Ok(Some(entry.page_index))
     }
 
     /// Number of pages in the document.
@@ -163,8 +250,103 @@ impl WasmPdfDoc {
     /// Strip all Adobe security restrictions, locks, DocMDP, UR3, FieldMDP, and read-only bits.
     /// Returns JSON `StripReport`.
     pub fn strip_restrictions_json(&mut self) -> Result<String, JsValue> {
-        let report = self.doc.strip_all_restrictions().map_err(js_err)?;
+        let page = self.current_page;
+        let report = self.with_undo("Strip locks", page, None, |doc| {
+            doc.strip_all_restrictions().map_err(js_err)
+        })?;
         serde_json::to_string(&report).map_err(js_err)
+    }
+
+    /// Apply a document lock (sets ReadOnly on form fields and attaches a `/Perms /DocMDP` lock).
+    /// Returns the number of form fields locked.
+    pub fn lock_document(&mut self) -> Result<usize, JsValue> {
+        let page = self.current_page;
+        self.with_undo("Lock PDF", page, None, |doc| {
+            let locked = pdf_engine::security::apply_pdf_lock(&mut doc.doc).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(locked)
+        })
+    }
+
+    /// Return editable text lines on `page_index` as a JSON array of `{ text, rect, font_size }`.
+    pub fn page_text_lines_json(&self, page_index: usize) -> Result<String, JsValue> {
+        #[derive(Serialize)]
+        struct TextLineOut {
+            text: String,
+            rect: pdf_engine::PdfRect,
+            font_size: f32,
+        }
+
+        let pt = pdf_engine::textsel::PageText::build(&self.doc.doc, page_index);
+        let mut lines: Vec<TextLineOut> = Vec::new();
+        let mut i = 0;
+        while i < pt.chars.len() {
+            let line_id = pt.chars[i].line;
+            let mut text = String::new();
+            let mut x1 = f32::INFINITY;
+            let mut y1 = f32::INFINITY;
+            let mut x2 = f32::NEG_INFINITY;
+            let mut y2 = f32::NEG_INFINITY;
+            let mut max_h = 0.0_f32;
+            while i < pt.chars.len() && pt.chars[i].line == line_id {
+                let c = &pt.chars[i];
+                text.push_str(&c.text);
+                if c.rect.width() > 0.0 || c.rect.height() > 0.0 {
+                    x1 = x1.min(c.rect.x1);
+                    y1 = y1.min(c.rect.y1);
+                    x2 = x2.max(c.rect.x2);
+                    y2 = y2.max(c.rect.y2);
+                    max_h = max_h.max(c.rect.height());
+                }
+                i += 1;
+            }
+            let trimmed = text.trim();
+            if !trimmed.is_empty() && x1.is_finite() && x2 > x1 && y2 > y1 {
+                let candidate = pdf_engine::PdfRect::new(x1, y1, x2, y2);
+                // If an earlier line is heavily overlapped by this later (topmost) line, replace it
+                // so re-editing a previously edited line shows the latest replacement text.
+                lines.retain(|prev| {
+                    let ix1 = prev.rect.x1.max(candidate.x1);
+                    let iy1 = prev.rect.y1.max(candidate.y1);
+                    let ix2 = prev.rect.x2.min(candidate.x2);
+                    let iy2 = prev.rect.y2.min(candidate.y2);
+                    if ix2 <= ix1 || iy2 <= iy1 {
+                        return true;
+                    }
+                    let inter = (ix2 - ix1) * (iy2 - iy1);
+                    let prev_area = (prev.rect.width() * prev.rect.height()).max(1.0);
+                    (inter / prev_area) < 0.55
+                });
+                lines.push(TextLineOut {
+                    text: trimmed.to_string(),
+                    rect: candidate,
+                    font_size: (max_h * 0.85).clamp(7.0, 48.0),
+                });
+            }
+        }
+        serde_json::to_string(&lines).map_err(js_err)
+    }
+
+    /// Cover a text region on `page_index` with white and draw replacement Helvetica text.
+    pub fn replace_text_region(
+        &mut self,
+        page_index: usize,
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        new_text: &str,
+        font_size: f32,
+    ) -> Result<(), JsValue> {
+        let rect = pdf_engine::PdfRect::new(x1, y1, x2, y2);
+        self.with_undo("Edit text", page_index, None, |doc| {
+            pdf_engine::pages::replace_text_region(&mut doc.doc, page_index, rect, new_text, font_size)
+                .map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Run the Nuke pipeline: rasterize clean pages while preserving signed signatures,
@@ -183,6 +365,7 @@ impl WasmPdfDoc {
             ..Default::default()
         };
         let (mut nuked, report) = pdf_engine::nuke::nuke_document(&self.doc, &opts).map_err(js_err)?;
+        self.history.push("Nuke PDF", self.doc.raw_bytes.clone(), self.current_page);
         nuked.dirty = true;
         self.doc = nuked;
         serde_json::to_string(&report).map_err(js_err)
@@ -194,6 +377,7 @@ impl WasmPdfDoc {
         let (bytes, report) =
             pdf_engine::xfa::convert_xfa_to_standard_pdf(&self.doc.doc).map_err(js_err)?;
         let mut converted = PdfDocument::from_bytes(bytes).map_err(js_err)?;
+        self.history.push("Convert XFA", self.doc.raw_bytes.clone(), self.current_page);
         converted.dirty = true;
         self.doc = converted;
         serde_json::to_string(&report).map_err(js_err)
@@ -209,6 +393,7 @@ impl WasmPdfDoc {
         let (bytes, report) =
             pdf_engine::portfolio::flatten_portfolio(&self.doc.doc, &opts).map_err(js_err)?;
         let mut flattened = PdfDocument::from_bytes(bytes).map_err(js_err)?;
+        self.history.push("Flatten portfolio", self.doc.raw_bytes.clone(), self.current_page);
         flattened.dirty = true;
         self.doc = flattened;
         serde_json::to_string(&report).map_err(js_err)
@@ -271,6 +456,7 @@ impl WasmPdfDoc {
         }
 
         if !actions.is_empty() {
+            self.history.push("Auto De-Adobe", self.doc.raw_bytes.clone(), self.current_page);
             self.doc = working;
         }
 
@@ -288,18 +474,22 @@ impl WasmPdfDoc {
 
     /// Rotate a 0-based page by `delta_deg` (e.g. 90, -90, 180).
     pub fn rotate_page(&mut self, page_index: usize, delta_deg: i32) -> Result<(), JsValue> {
-        pdf_engine::pages::rotate_page(&mut self.doc.doc, page_index, delta_deg).map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        self.with_undo("Rotate page", page_index, None, |doc| {
+            pdf_engine::pages::rotate_page(&mut doc.doc, page_index, delta_deg).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Delete a 0-based page (refuses to delete the last remaining page).
     pub fn delete_page(&mut self, page_index: usize) -> Result<(), JsValue> {
-        pdf_engine::pages::delete_pages(&mut self.doc.doc, &[page_index]).map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        self.with_undo("Delete page", page_index, None, |doc| {
+            pdf_engine::pages::delete_pages(&mut doc.doc, &[page_index]).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Move a page from `from_index` to `to_index` (0-based).
@@ -313,10 +503,12 @@ impl WasmPdfDoc {
         let mut order: Vec<usize> = (0..count).collect();
         let moved = order.remove(from_index);
         order.insert(to_index, moved);
-        pdf_engine::pages::reorder_pages(&mut self.doc.doc, &order).map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        self.with_undo("Reorder pages", from_index, None, |doc| {
+            pdf_engine::pages::reorder_pages(&mut doc.doc, &order).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Insert a blank page at `at_index` with given point dimensions (Letter = 612x792).
@@ -326,11 +518,13 @@ impl WasmPdfDoc {
         width_pt: f32,
         height_pt: f32,
     ) -> Result<(), JsValue> {
-        pdf_engine::pages::insert_blank_page(&mut self.doc.doc, at_index, width_pt, height_pt)
-            .map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        self.with_undo("Insert blank page", at_index, None, |doc| {
+            pdf_engine::pages::insert_blank_page(&mut doc.doc, at_index, width_pt, height_pt)
+                .map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Apply a diagonal text watermark across all pages.
@@ -348,10 +542,13 @@ impl WasmPdfDoc {
             rotation_deg,
             ..Default::default()
         };
-        pdf_engine::pages::add_watermark(&mut self.doc.doc, &opts).map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        let page = self.current_page;
+        self.with_undo("Watermark", page, None, |doc| {
+            pdf_engine::pages::add_watermark(&mut doc.doc, &opts).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Apply sequential Bates numbering across all pages.
@@ -371,10 +568,13 @@ impl WasmPdfDoc {
             position: position.to_string(),
             ..Default::default()
         };
-        pdf_engine::pages::add_bates_numbers(&mut self.doc.doc, &opts).map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        let page = self.current_page;
+        self.with_undo("Bates numbering", page, None, |doc| {
+            pdf_engine::pages::add_bates_numbers(&mut doc.doc, &opts).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Extract a 1-based inclusive page range `[start_page, end_page]` into a new PDF.
@@ -401,20 +601,27 @@ impl WasmPdfDoc {
     // Form filling & annotations
     // -----------------------------------------------------------------------
 
-    /// Set a text / dropdown / listbox form field value.
+    /// Set a text / dropdown / listbox form field value (coalesces rapid typing into one undo step).
     pub fn set_field_value(&mut self, field_name: &str, value: &str) -> Result<(), JsValue> {
-        pdf_engine::forms::set_field_value(&mut self.doc.doc, field_name, value).map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        let page = self.current_page;
+        let key = format!("field:{field_name}");
+        self.with_undo("Edit field", page, Some(&key), |doc| {
+            pdf_engine::forms::set_field_value(&mut doc.doc, field_name, value).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Set a checkbox form field checked state.
     pub fn set_checkbox(&mut self, field_name: &str, checked: bool) -> Result<(), JsValue> {
-        pdf_engine::forms::set_checkbox(&mut self.doc.doc, field_name, checked).map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        let page = self.current_page;
+        self.with_undo("Toggle checkbox", page, None, |doc| {
+            pdf_engine::forms::set_checkbox(&mut doc.doc, field_name, checked).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Set a radio button group selection.
@@ -423,61 +630,88 @@ impl WasmPdfDoc {
         field_name: &str,
         export_value: Option<String>,
     ) -> Result<(), JsValue> {
-        pdf_engine::forms::set_radio(&mut self.doc.doc, field_name, export_value.as_deref())
-            .map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        let page = self.current_page;
+        self.with_undo("Select radio", page, None, |doc| {
+            pdf_engine::forms::set_radio(&mut doc.doc, field_name, export_value.as_deref())
+                .map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Add an annotation serialized as `AnnotationInfo` JSON.
     pub fn add_annotation_json(&mut self, annot_json: &str) -> Result<(), JsValue> {
         let annot: AnnotationInfo = serde_json::from_str(annot_json).map_err(js_err)?;
-        pdf_engine::annotations::add_annotation(&mut self.doc.doc, &annot).map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        let page = annot.page_index;
+        self.with_undo("Add annotation", page, None, |doc| {
+            pdf_engine::annotations::add_annotation(&mut doc.doc, &annot).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
-    /// Update the text contents of an existing annotation (e.g. FreeText or TextNote).
+    /// Update the text contents of an existing annotation (coalesces rapid typing into one undo step).
     pub fn set_annotation_contents(
         &mut self,
         page_index: usize,
         annot_id: &str,
         contents: &str,
     ) -> Result<bool, JsValue> {
-        let updated = pdf_engine::annotations::set_annotation_contents(
-            &mut self.doc.doc,
-            page_index,
-            annot_id,
-            contents,
-        )
-        .map_err(js_err)?;
-        if updated {
-            self.doc.dirty = true;
-            self.doc.sync_bytes().map_err(js_err)?;
+        let key = format!("annot:{page_index}:{annot_id}");
+        let prev_len = self.history.undo_len();
+        let updated = self.with_undo("Edit annotation", page_index, Some(&key), |doc| {
+            let updated = pdf_engine::annotations::set_annotation_contents(
+                &mut doc.doc,
+                page_index,
+                annot_id,
+                contents,
+            )
+            .map_err(js_err)?;
+            if updated {
+                doc.dirty = true;
+                doc.sync_bytes().map_err(js_err)?;
+            }
+            Ok(updated)
+        })?;
+        if !updated && self.history.undo_len() > prev_len {
+            self.history.pop_last();
         }
         Ok(updated)
     }
 
     /// Remove an annotation by page index and ID.
     pub fn remove_annotation(&mut self, page_index: usize, annot_id: &str) -> Result<bool, JsValue> {
-        let removed =
-            pdf_engine::annotations::remove_annotation(&mut self.doc.doc, page_index, annot_id)
-                .map_err(js_err)?;
-        if removed {
-            self.doc.dirty = true;
-            self.doc.sync_bytes().map_err(js_err)?;
+        let removed = self.with_undo("Delete annotation", page_index, None, |doc| {
+            let removed =
+                pdf_engine::annotations::remove_annotation(&mut doc.doc, page_index, annot_id)
+                    .map_err(js_err)?;
+            if removed {
+                doc.dirty = true;
+                doc.sync_bytes().map_err(js_err)?;
+            }
+            Ok(removed)
+        })?;
+        if !removed {
+            self.history.pop_last();
         }
         Ok(removed)
     }
 
     /// Permanently burn in any Redact annotations.
     pub fn apply_redactions(&mut self) -> Result<usize, JsValue> {
-        let count = pdf_engine::annotations::apply_redactions(&mut self.doc.doc).map_err(js_err)?;
-        if count > 0 {
-            self.doc.dirty = true;
-            self.doc.sync_bytes().map_err(js_err)?;
+        let page = self.current_page;
+        let count = self.with_undo("Apply redactions", page, None, |doc| {
+            let count = pdf_engine::annotations::apply_redactions(&mut doc.doc).map_err(js_err)?;
+            if count > 0 {
+                doc.dirty = true;
+                doc.sync_bytes().map_err(js_err)?;
+            }
+            Ok(count)
+        })?;
+        if count == 0 {
+            self.history.pop_last();
         }
         Ok(count)
     }
@@ -485,10 +719,13 @@ impl WasmPdfDoc {
     /// Update document metadata from JSON `DocumentMetadata`.
     pub fn set_metadata_json(&mut self, meta_json: &str) -> Result<(), JsValue> {
         let meta: DocumentMetadata = serde_json::from_str(meta_json).map_err(js_err)?;
-        pdf_engine::pages::set_metadata(&mut self.doc.doc, &meta).map_err(js_err)?;
-        self.doc.dirty = true;
-        self.doc.sync_bytes().map_err(js_err)?;
-        Ok(())
+        let page = self.current_page;
+        self.with_undo("Edit metadata", page, None, |doc| {
+            pdf_engine::pages::set_metadata(&mut doc.doc, &meta).map_err(js_err)?;
+            doc.dirty = true;
+            doc.sync_bytes().map_err(js_err)?;
+            Ok(())
+        })
     }
 
     /// Serialize the current PDF to bytes for download.

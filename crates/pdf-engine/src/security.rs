@@ -429,6 +429,117 @@ pub fn strip_all_restrictions(doc: &mut Document) -> PdfResult<StripReport> {
     Ok(report)
 }
 
+/// Apply a document-level lock: marks AcroForm field nodes `ReadOnly` (`Ff |= 1`) while
+/// preserving inherited flags (never adding `/Ff` to child kid widgets that inherit from their
+/// parent), and merges a `/DocMDP` lock entry into `/Root /Perms`.
+/// Returns the number of form fields locked. Reversible via `strip_all_restrictions`.
+pub fn apply_pdf_lock(doc: &mut Document) -> PdfResult<usize> {
+    let mut locked_fields = 0usize;
+    let mut seen = HashSet::new();
+    // Pairs of (object_id, effective_inherited_ff) for actual field nodes only.
+    let mut to_lock: Vec<(ObjectId, i64)> = Vec::new();
+
+    fn collect_field_nodes(
+        doc: &Document,
+        obj: &Object,
+        inherited_ff: i64,
+        seen: &mut HashSet<ObjectId>,
+        out: &mut Vec<(ObjectId, i64)>,
+        depth: usize,
+    ) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        let Ok(id) = obj.as_reference() else {
+            return;
+        };
+        if !seen.insert(id) {
+            return;
+        }
+        let Some(d) = doc.objects.get(&id).and_then(as_dict_any) else {
+            return;
+        };
+        let own_ff = d.get(b"Ff").ok().and_then(|o| o.as_i64().ok());
+        let eff_ff = own_ff.unwrap_or(inherited_ff);
+        let has_t = d.has(b"T");
+        let has_kids = dict_get_array(doc, d, b"Kids").is_some_and(|k| !k.is_empty());
+
+        // Only lock actual field nodes (/T) or standalone top-level widget fields (depth == 0 without /Parent).
+        // Never write /Ff onto child kid widgets that inherit /Ff from their parent (e.g. radio options),
+        // which would shadow the parent's Radio/Multiline/Combo flags.
+        if has_t || (depth == 0 && !d.has(b"Parent")) {
+            out.push((id, eff_ff));
+        }
+
+        if has_kids && let Some(kids) = dict_get_array(doc, d, b"Kids") {
+            for k in kids {
+                collect_field_nodes(doc, k, eff_ff, seen, out, depth + 1);
+            }
+        }
+    }
+
+    if let Ok(cat) = doc.catalog()
+        && let Some(acro) = dict_get_dict(doc, cat, b"AcroForm")
+        && let Some(fields) = dict_get_array(doc, acro, b"Fields")
+    {
+        for f in fields {
+            collect_field_nodes(doc, f, 0, &mut seen, &mut to_lock, 0);
+        }
+    }
+    for pid in page_ids(doc) {
+        for aid in page_annot_ids(doc, pid) {
+            if seen.contains(&aid) {
+                continue;
+            }
+            if let Some(d) = doc.objects.get(&aid).and_then(as_dict_any)
+                && dict_get_name(doc, d, b"Subtype").as_deref() == Some(b"Widget")
+                && !d.has(b"Parent")
+            {
+                collect_field_nodes(doc, &Object::Reference(aid), 0, &mut seen, &mut to_lock, 0);
+            }
+        }
+    }
+
+    for (id, eff_ff) in to_lock {
+        if let Some(Object::Dictionary(d)) = doc.objects.get_mut(&id) {
+            if eff_ff & (FF_READ_ONLY as i64) == 0 {
+                d.set("Ff", Object::Integer(eff_ff | (FF_READ_ONLY as i64)));
+                locked_fields += 1;
+            }
+        }
+    }
+
+    let mut sig_marker = Dictionary::new();
+    sig_marker.set("Type", Object::Name(b"Sig".to_vec()));
+    sig_marker.set(
+        "Reason",
+        Object::String(b"Locked by adobesucks".to_vec(), lopdf::StringFormat::Literal),
+    );
+    let sig_id = doc.add_object(Object::Dictionary(sig_marker));
+
+    // Merge /DocMDP into any existing /Perms dictionary so other entries (e.g. UR3) aren't clobbered.
+    let existing_perms_ref = doc
+        .catalog()
+        .ok()
+        .and_then(|c| c.get(b"Perms").ok())
+        .and_then(|o| o.as_reference().ok());
+
+    if let Some(perms_id) = existing_perms_ref
+        && let Some(Object::Dictionary(perms)) = doc.objects.get_mut(&perms_id)
+    {
+        perms.set("DocMDP", Object::Reference(sig_id));
+    } else if let Ok(cat) = doc.catalog_mut() {
+        let mut perms = match cat.get(b"Perms").ok() {
+            Some(Object::Dictionary(d)) => d.clone(),
+            _ => Dictionary::new(),
+        };
+        perms.set("DocMDP", Object::Reference(sig_id));
+        cat.set("Perms", Object::Dictionary(perms));
+    }
+
+    Ok(locked_fields)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

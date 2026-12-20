@@ -11,6 +11,7 @@ import init, {
 
 const state = {
   wasmReady: false,
+  wasmInitPromise: null,
   doc: null,
   snapshot: null,
   filename: 'document.pdf',
@@ -20,7 +21,7 @@ const state = {
   mergeQueue: [], // Array<{ name: string, bytes: Uint8Array }>
   activeLeftTab: 'pages',
   activeRightTab: 'health',
-  tool: 'select', // 'select' | 'text'
+  tool: 'select', // 'select' | 'text' | 'edit-text'
   canvasCssW: 0,
   canvasCssH: 0,
 };
@@ -47,6 +48,11 @@ const els = {
   btnXfa: $('btn-xfa'),
   btnPortfolio: $('btn-portfolio'),
   btnAutoDeadobe: $('btn-auto-deadobe'),
+  btnLockToggle: $('btn-lock-toggle'),
+  lockToggleLabel: $('lock-toggle-label'),
+  btnUndo: $('btn-undo'),
+  btnRedo: $('btn-redo'),
+  btnToolEditText: $('btn-tool-edit-text'),
   btnToolText: $('btn-tool-text'),
   btnWatermark: $('btn-watermark'),
   btnBates: $('btn-bates'),
@@ -64,6 +70,8 @@ const els = {
   dirtyDot: $('dirty-dot'),
 
   // Contextual Banner
+  engineLoadingBar: $('engine-loading-bar'),
+  engineLoadingText: $('engine-loading-text'),
   contextBanner: $('context-banner'),
   contextBannerBadges: $('context-banner-badges'),
   contextBannerActions: $('context-banner-actions'),
@@ -90,6 +98,7 @@ const els = {
   pdfCanvas: $('pdf-canvas'),
   canvasOverlay: $('canvas-overlay'),
   statusFilename: $('status-filename'),
+  lockStatusPill: $('lock-status-pill'),
   statusMeta: $('status-meta'),
 
   // Right Sidebar
@@ -342,11 +351,68 @@ async function loadPdfBytes(bytes, filename, { fitOnLoad = true } = {}) {
   state.doc = newDoc;
   state.filename = filename || 'document.pdf';
   state.currentPage = 0;
+  state.tool = 'select';
 
   els.welcomeView.classList.add('hidden');
   els.canvasStage.classList.remove('hidden');
 
   refreshAll({ fitZoom: fitOnLoad, rebuildThumbs: true });
+}
+
+function isDocumentLocked() {
+  const sec = state.snapshot?.security;
+  if (!sec) return false;
+  return Boolean(sec.has_doc_mdp_lock || sec.is_encrypted || sec.has_owner_restrictions);
+}
+
+function performUndo() {
+  if (!state.doc || !state.doc.can_undo()) return;
+  const label = state.doc.undo_label() || 'Edit';
+  try {
+    const restoredPage = state.doc.undo(state.currentPage);
+    if (typeof restoredPage === 'number') {
+      state.currentPage = clamp(restoredPage, 0, Math.max(0, state.doc.page_count() - 1));
+    }
+    refreshAll({ rebuildThumbs: true });
+    showToast(`Undid: ${label}`, 'info', 2000);
+  } catch (err) {
+    showToast(`Undo failed: ${errMsg(err)}`, 'danger');
+  }
+}
+
+function performRedo() {
+  if (!state.doc || !state.doc.can_redo()) return;
+  const label = state.doc.redo_label() || 'Edit';
+  try {
+    const restoredPage = state.doc.redo(state.currentPage);
+    if (typeof restoredPage === 'number') {
+      state.currentPage = clamp(restoredPage, 0, Math.max(0, state.doc.page_count() - 1));
+    }
+    refreshAll({ rebuildThumbs: true });
+    showToast(`Redid: ${label}`, 'info', 2000);
+  } catch (err) {
+    showToast(`Redo failed: ${errMsg(err)}`, 'danger');
+  }
+}
+
+async function runToggleLock() {
+  if (!state.doc) return;
+  if (isDocumentLocked()) {
+    await runStripRestrictions();
+    return;
+  }
+  try {
+    const lockedCount = state.doc.lock_document();
+    state.tool = 'select';
+    refreshAll({ rebuildThumbs: false });
+    showToast(
+      `Locked PDF (${lockedCount} form field${lockedCount === 1 ? '' : 's'} set read-only).`,
+      'warn',
+      3500
+    );
+  } catch (err) {
+    showToast(`Lock failed: ${errMsg(err)}`, 'danger');
+  }
 }
 
 function hasSecurityRestrictions(sec) {
@@ -416,19 +482,60 @@ function updateToolbarState() {
     !hasDoc || !(snap.portfolio?.is_portfolio && snap.portfolio?.embedded_files?.length > 0);
   els.btnAutoDeadobe.disabled = !hasDoc;
 
+  const locked = hasDoc && isDocumentLocked();
+  if (els.btnLockToggle) {
+    els.btnLockToggle.disabled = !hasDoc;
+    els.btnLockToggle.classList.toggle('btn-warn-soft', locked);
+    els.btnLockToggle.classList.toggle('btn-ghost', !locked);
+    if (els.lockToggleLabel) {
+      els.lockToggleLabel.textContent = locked ? '🔒 Locked' : 'Lock PDF';
+    }
+    els.btnLockToggle.title = locked
+      ? 'PDF is locked (read-only). Click to unlock.'
+      : 'Lock this PDF (sets read-only permissions & DocMDP lock)';
+  }
+  if (els.lockStatusPill) {
+    els.lockStatusPill.classList.toggle('hidden', !hasDoc);
+    if (hasDoc) {
+      els.lockStatusPill.classList.toggle('is-locked', locked);
+      els.lockStatusPill.classList.toggle('is-unlocked', !locked);
+      els.lockStatusPill.textContent = locked ? '🔒 Locked' : 'Unlocked';
+    }
+  }
+
+  if (els.btnUndo) {
+    const canUndo = hasDoc && state.doc.can_undo();
+    els.btnUndo.disabled = !canUndo;
+    els.btnUndo.title = canUndo
+      ? `Undo ${state.doc.undo_label() || 'Edit'} (Ctrl/Cmd+Z)`
+      : 'Undo (Ctrl/Cmd+Z)';
+  }
+  if (els.btnRedo) {
+    const canRedo = hasDoc && state.doc.can_redo();
+    els.btnRedo.disabled = !canRedo;
+    els.btnRedo.title = canRedo
+      ? `Redo ${state.doc.redo_label() || 'Edit'} (Ctrl/Cmd+Shift+Z)`
+      : 'Redo (Ctrl/Cmd+Shift+Z)';
+  }
+
+  if (els.btnToolEditText) {
+    els.btnToolEditText.disabled = !hasDoc || locked;
+    els.btnToolEditText.classList.toggle('btn-tool-active', hasDoc && !locked && state.tool === 'edit-text');
+    els.btnToolEditText.setAttribute('aria-pressed', String(hasDoc && !locked && state.tool === 'edit-text'));
+  }
   if (els.btnToolText) {
-    els.btnToolText.disabled = !hasDoc;
-    els.btnToolText.classList.toggle('btn-tool-active', hasDoc && state.tool === 'text');
-    els.btnToolText.setAttribute('aria-pressed', String(hasDoc && state.tool === 'text'));
+    els.btnToolText.disabled = !hasDoc || locked;
+    els.btnToolText.classList.toggle('btn-tool-active', hasDoc && !locked && state.tool === 'text');
+    els.btnToolText.setAttribute('aria-pressed', String(hasDoc && !locked && state.tool === 'text'));
   }
   if (els.canvasOverlay) {
-    els.canvasOverlay.classList.toggle('text-tool-active', hasDoc && state.tool === 'text');
+    els.canvasOverlay.classList.toggle('text-tool-active', hasDoc && !locked && state.tool === 'text');
   }
-  els.btnWatermark.disabled = !hasDoc;
-  els.btnBates.disabled = !hasDoc;
+  els.btnWatermark.disabled = !hasDoc || locked;
+  els.btnBates.disabled = !hasDoc || locked;
   els.btnSplit.disabled = !hasDoc;
   els.btnSearchFocus.disabled = !hasDoc;
-  els.btnInsertBlank.disabled = !hasDoc;
+  els.btnInsertBlank.disabled = !hasDoc || locked;
   els.btnCopyText.disabled = !hasDoc;
 
   els.btnZoomOut.disabled = !hasDoc;
@@ -571,6 +678,7 @@ function computeFitScale() {
 
 function renderCurrentPage({ rebuildOverlay = true } = {}) {
   if (!state.doc || !state.snapshot || state.snapshot.page_count === 0) return;
+  state.doc.set_current_page(state.currentPage);
 
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
   const renderScale = clamp(state.scale * dpr, 0.25, 6.0);
@@ -617,10 +725,19 @@ function renderCurrentPage({ rebuildOverlay = true } = {}) {
 // ---------------------------------------------------------------------------
 
 function setTool(nextTool) {
-  state.tool = nextTool === 'text' ? 'text' : 'select';
+  if (isDocumentLocked() && nextTool !== 'select') {
+    showToast('PDF is locked. Click Unlock / Strip Locks first to edit.', 'warn', 2800);
+    return;
+  }
+  state.tool = nextTool === 'text' || nextTool === 'edit-text' ? nextTool : 'select';
   updateToolbarState();
+  if (state.canvasCssW > 0 && state.canvasCssH > 0) {
+    renderCanvasOverlay(state.canvasCssW, state.canvasCssH);
+  }
   if (state.tool === 'text') {
     showToast('Click anywhere on the PDF to add text (Esc to cancel).', 'info', 2800);
+  } else if (state.tool === 'edit-text') {
+    showToast('Click any highlighted text line on the PDF to edit or erase it (Esc to cancel).', 'info', 3000);
   }
 }
 
@@ -696,6 +813,32 @@ function renderCanvasOverlay(cssW, cssH) {
   overlay.style.width = `${cssW}px`;
   overlay.style.height = `${cssH}px`;
 
+  // 0. When Edit Text mode is active, render clickable boxes over existing non-form PDF text lines
+  if (state.tool === 'edit-text' && !isDocumentLocked() && state.doc) {
+    let lines = [];
+    try {
+      lines = JSON.parse(state.doc.page_text_lines_json(state.currentPage));
+    } catch {
+      lines = [];
+    }
+    for (const line of lines) {
+      const box = pdfRectToCss(page, line.rect, cssW, cssH);
+      if (box.width < 6 || box.height < 5) continue;
+      const hit = el('div', 'overlay-text-line');
+      hit.style.left = `${Math.max(0, box.left - 2)}px`;
+      hit.style.top = `${Math.max(0, box.top - 2)}px`;
+      hit.style.width = `${box.width + 4}px`;
+      hit.style.height = `${Math.max(box.height + 4, 16)}px`;
+      hit.title = `Click to edit: "${line.text}"`;
+      hit.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startInlineTextLineEdit(line, box);
+      });
+      overlay.appendChild(hit);
+    }
+    return;
+  }
+
   // 1. Editable FreeText & TextNote annotations on this page
   const annots = (snap.annotations || []).filter(
     (a) => a.page_index === state.currentPage && (a.kind === 'FreeText' || a.kind === 'TextNote')
@@ -714,6 +857,7 @@ function renderCanvasOverlay(cssW, cssH) {
     const ta = document.createElement('textarea');
     ta.className = 'overlay-annot-textarea';
     ta.value = annot.contents || '';
+    ta.disabled = isDocumentLocked();
     ta.style.fontSize = `${clamp(Math.round(12 * state.scale), 10, 28)}px`;
     ta.setAttribute('aria-label', 'Edit PDF text annotation');
 
@@ -748,25 +892,28 @@ function renderCanvasOverlay(cssW, cssH) {
       }
     });
 
-    const delBtn = el('button', 'overlay-annot-delete', '\u00d7');
-    delBtn.type = 'button';
-    delBtn.title = 'Delete text';
-    delBtn.setAttribute('aria-label', 'Delete text annotation');
-    delBtn.addEventListener('mousedown', (e) => e.preventDefault());
-    delBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!state.doc) return;
-      try {
-        state.doc.remove_annotation(state.currentPage, annot.id);
-        refreshAll({ rebuildThumbs: false });
-        renderSingleThumbnail(state.currentPage);
-        showToast('Removed text annotation.', 'ok', 2000);
-      } catch (err) {
-        showToast(`Could not remove text: ${errMsg(err)}`, 'danger');
-      }
-    });
-
-    wrap.append(ta, delBtn);
+    if (!isDocumentLocked()) {
+      const delBtn = el('button', 'overlay-annot-delete', '\u00d7');
+      delBtn.type = 'button';
+      delBtn.title = 'Delete text';
+      delBtn.setAttribute('aria-label', 'Delete text annotation');
+      delBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!state.doc) return;
+        try {
+          state.doc.remove_annotation(state.currentPage, annot.id);
+          refreshAll({ rebuildThumbs: false });
+          renderSingleThumbnail(state.currentPage);
+          showToast('Removed text annotation.', 'ok', 2000);
+        } catch (err) {
+          showToast(`Could not remove text: ${errMsg(err)}`, 'danger');
+        }
+      });
+      wrap.append(ta, delBtn);
+    } else {
+      wrap.append(ta);
+    }
     overlay.appendChild(wrap);
   }
 
@@ -794,9 +941,11 @@ function renderCanvasOverlay(cssW, cssH) {
       if (!field.is_multiline) input.type = 'text';
       input.className = 'overlay-text-input';
       input.value = field.value ?? '';
-      input.disabled = Boolean(field.is_readonly);
+      input.disabled = Boolean(field.is_readonly || isDocumentLocked());
       input.title = readonlyTip;
       input.setAttribute('aria-label', field.name);
+      if (field.alignment === 1) input.style.textAlign = 'center';
+      else if (field.alignment === 2) input.style.textAlign = 'right';
       const fontSize = field.is_multiline
         ? clamp(Math.round(11 * state.scale), 9, 22)
         : clamp(Math.round(Math.min(box.height * 0.68, 13 * state.scale)), 9, 22);
@@ -822,12 +971,14 @@ function renderCanvasOverlay(cssW, cssH) {
 
       input.addEventListener('input', () => {
         clearTimeout(timer);
-        timer = setTimeout(() => commitField(false), 180);
+        timer = setTimeout(() => commitField(false), 220);
       });
-      input.addEventListener('blur', () => {
+      input.addEventListener('blur', (e) => {
         clearTimeout(timer);
+        const movingInsideOverlay =
+          e.relatedTarget && els.canvasOverlay && els.canvasOverlay.contains(e.relatedTarget);
         if (input.value !== lastCommitted) {
-          commitField(true);
+          commitField(!movingInsideOverlay);
         }
       });
       input.addEventListener('keydown', (e) => {
@@ -853,7 +1004,7 @@ function renderCanvasOverlay(cssW, cssH) {
 
       const sel = document.createElement('select');
       sel.className = 'overlay-select';
-      sel.disabled = Boolean(field.is_readonly);
+      sel.disabled = Boolean(field.is_readonly || isDocumentLocked());
       sel.title = readonlyTip;
       sel.setAttribute('aria-label', field.name);
       sel.style.fontSize = `${clamp(Math.round(Math.min(box.height * 0.68, 13 * state.scale)), 9, 22)}px`;
@@ -890,7 +1041,7 @@ function renderCanvasOverlay(cssW, cssH) {
       btn.style.top = `${box.top}px`;
       btn.style.width = `${Math.max(box.width, 14)}px`;
       btn.style.height = `${Math.max(box.height, 14)}px`;
-      btn.disabled = Boolean(field.is_readonly);
+      btn.disabled = Boolean(field.is_readonly || isDocumentLocked());
       btn.title = readonlyTip;
       btn.setAttribute('role', 'checkbox');
       btn.setAttribute('aria-checked', String(Boolean(field.is_checked)));
@@ -915,7 +1066,7 @@ function renderCanvasOverlay(cssW, cssH) {
       btn.style.top = `${box.top}px`;
       btn.style.width = `${Math.max(box.width, 14)}px`;
       btn.style.height = `${Math.max(box.height, 14)}px`;
-      btn.disabled = Boolean(field.is_readonly);
+      btn.disabled = Boolean(field.is_readonly || isDocumentLocked());
       btn.title = readonlyTip;
       btn.setAttribute('role', 'radio');
       btn.setAttribute('aria-checked', String(Boolean(field.is_checked)));
@@ -1029,6 +1180,69 @@ function startNewCanvasTextAt(clientX, clientY) {
   wrap.appendChild(ta);
   overlay.appendChild(wrap);
   ta.focus();
+}
+
+function startInlineTextLineEdit(line, box) {
+  const overlay = els.canvasOverlay;
+  if (!overlay || !state.doc) return;
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'overlay-text-line-input';
+  input.value = line.text || '';
+  input.style.left = `${Math.max(0, box.left - 3)}px`;
+  input.style.top = `${Math.max(0, box.top - 3)}px`;
+  input.style.width = `${Math.max(box.width + 24, 120)}px`;
+  input.style.height = `${Math.max(box.height + 6, 22)}px`;
+  input.style.fontSize = `${clamp(Math.round((line.font_size || 12) * state.scale), 10, 32)}px`;
+  input.setAttribute('aria-label', 'Edit PDF text line');
+
+  let finalized = false;
+  const finish = (save) => {
+    if (finalized) return;
+    finalized = true;
+    const nextText = input.value;
+    input.remove();
+    if (!save || nextText === line.text || !state.doc) return;
+    try {
+      state.doc.replace_text_region(
+        state.currentPage,
+        line.rect.x1,
+        line.rect.y1,
+        line.rect.x2,
+        line.rect.y2,
+        nextText,
+        line.font_size || 12
+      );
+      refreshAll({ rebuildThumbs: false });
+      renderSingleThumbnail(state.currentPage);
+      showToast(
+        nextText
+          ? 'Updated PDF text.'
+          : 'Covered text visually (run Nuke PDF to permanently rasterize).',
+        'ok',
+        2600
+      );
+    } catch (err) {
+      showToast(`Could not edit text: ${errMsg(err)}`, 'danger');
+    }
+  };
+
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      finish(false);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      finish(true);
+    }
+  });
+
+  overlay.appendChild(input);
+  input.focus();
+  input.select();
 }
 
 function goToPage(index) {
@@ -1999,10 +2213,33 @@ const SAMPLE_FILENAMES = {
   simple: 'sample_demo.pdf',
 };
 
+async function ensureWasmReady() {
+  if (state.wasmReady) return true;
+  if (state.wasmInitPromise) {
+    await state.wasmInitPromise;
+  }
+  return state.wasmReady;
+}
+
+function setEngineControlsDisabled(disabled) {
+  els.btnOpen.disabled = disabled;
+  els.btnMerge.disabled = disabled;
+  els.selectSample.disabled = disabled;
+  els.btnWelcomeOpen.disabled = disabled;
+  els.btnWelcomeMerge.disabled = disabled;
+  document.querySelectorAll('[data-sample-kind]').forEach((card) => {
+    card.disabled = disabled;
+  });
+}
+
 async function loadSample(kind) {
   if (!kind) return;
   await withLoading(`Generating ${kind} sample PDF…`, async () => {
     try {
+      if (!(await ensureWasmReady())) {
+        showToast('WebAssembly PDF engine is not available.', 'danger');
+        return;
+      }
       const bytes = sample_pdf(kind);
       const name = Object.hasOwn(SAMPLE_FILENAMES, kind)
         ? SAMPLE_FILENAMES[kind]
@@ -2018,6 +2255,10 @@ async function loadSample(kind) {
 async function openLocalFile(file) {
   if (!file) return;
   await withLoading(`Opening ${file.name}…`, async () => {
+    if (!(await ensureWasmReady())) {
+      showToast('WebAssembly PDF engine is not available.', 'danger');
+      return;
+    }
     const buf = await file.arrayBuffer();
     await loadPdfBytes(new Uint8Array(buf), file.name, { fitOnLoad: true });
     showToast(`Opened ${file.name}`, 'ok', 2800);
@@ -2128,9 +2369,23 @@ function bindEvents() {
   els.btnXfa.addEventListener('click', runConvertXfa);
   els.btnPortfolio.addEventListener('click', runFlattenPortfolio);
   els.btnAutoDeadobe.addEventListener('click', runAutoDeAdobe);
+  if (els.btnLockToggle) {
+    els.btnLockToggle.addEventListener('click', runToggleLock);
+  }
+  if (els.btnUndo) {
+    els.btnUndo.addEventListener('click', performUndo);
+  }
+  if (els.btnRedo) {
+    els.btnRedo.addEventListener('click', performRedo);
+  }
 
   // Tools
   els.btnInsertBlank.addEventListener('click', insertBlankPage);
+  if (els.btnToolEditText) {
+    els.btnToolEditText.addEventListener('click', () => {
+      setTool(state.tool === 'edit-text' ? 'select' : 'edit-text');
+    });
+  }
   if (els.btnToolText) {
     els.btnToolText.addEventListener('click', () => {
       setTool(state.tool === 'text' ? 'select' : 'text');
@@ -2276,13 +2531,32 @@ function bindEvents() {
         closeAllModals();
         return;
       }
-      if (state.tool === 'text') {
+      if (state.tool !== 'select') {
         setTool('select');
         return;
       }
     }
 
-    if ((e.metaKey || e.ctrlKey) && (e.key || '').toLowerCase() === 'k') {
+    const keyLower = (e.key || '').toLowerCase();
+    if ((e.metaKey || e.ctrlKey) && keyLower === 'z' && !anyModalOpen()) {
+      const activeTag = (document.activeElement?.tagName || '').toLowerCase();
+      if (activeTag !== 'input' && activeTag !== 'textarea' && state.doc) {
+        e.preventDefault();
+        if (e.shiftKey) performRedo();
+        else performUndo();
+        return;
+      }
+    }
+    if ((e.metaKey || e.ctrlKey) && keyLower === 'y' && !anyModalOpen()) {
+      const activeTag = (document.activeElement?.tagName || '').toLowerCase();
+      if (activeTag !== 'input' && activeTag !== 'textarea' && state.doc) {
+        e.preventDefault();
+        performRedo();
+        return;
+      }
+    }
+
+    if ((e.metaKey || e.ctrlKey) && keyLower === 'k') {
       if (state.doc) {
         e.preventDefault();
         focusSearch();
@@ -2300,6 +2574,9 @@ function bindEvents() {
     if (e.key === '/') {
       e.preventDefault();
       focusSearch();
+    } else if ((e.key || '').toLowerCase() === 'e') {
+      e.preventDefault();
+      setTool(state.tool === 'edit-text' ? 'select' : 'edit-text');
     } else if ((e.key || '').toLowerCase() === 't') {
       e.preventDefault();
       setTool(state.tool === 'text' ? 'select' : 'text');
@@ -2337,17 +2614,34 @@ function bindEvents() {
 
 async function bootstrap() {
   bindEvents();
+  setEngineControlsDisabled(true);
 
-  try {
-    await init();
-    state.wasmReady = true;
-    const ver = engine_version();
-    els.engineVersionLabel.textContent = `pdf-wasm v${ver}`;
-  } catch (err) {
-    els.engineVersionLabel.textContent = 'WASM load failed';
-    showToast(`Failed to initialize WebAssembly engine: ${errMsg(err)}`, 'danger', 0);
-    return;
-  }
+  state.wasmInitPromise = (async () => {
+    try {
+      await init();
+      state.wasmReady = true;
+      const ver = engine_version();
+      els.engineVersionLabel.textContent = `Ready · pdf-wasm v${ver}`;
+      els.engineVersionLabel.classList.remove('is-loading');
+      els.engineVersionLabel.classList.add('is-ready');
+      if (els.engineLoadingBar) {
+        els.engineLoadingBar.classList.add('hidden');
+      }
+      setEngineControlsDisabled(false);
+    } catch (err) {
+      els.engineVersionLabel.textContent = 'Engine load failed';
+      els.engineVersionLabel.classList.remove('is-loading');
+      els.engineVersionLabel.classList.add('is-error');
+      if (els.engineLoadingBar && els.engineLoadingText) {
+        els.engineLoadingBar.classList.add('is-error');
+        els.engineLoadingText.textContent = `Failed to load WebAssembly engine: ${errMsg(err)}`;
+      }
+      showToast(`Failed to initialize WebAssembly engine: ${errMsg(err)}`, 'danger', 0);
+    }
+  })();
+
+  await state.wasmInitPromise;
+  if (!state.wasmReady) return;
 
   const params = new URLSearchParams(window.location.search);
   if (params.get('handoff') === '1') {
