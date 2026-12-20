@@ -272,6 +272,13 @@ pub enum Commands {
         #[arg(long)]
         force: bool,
     },
+
+    /// Check GitHub Releases for a newer version of `adobesucks` and automatically install it
+    Update {
+        /// Only check for updates without downloading or installing
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 /// Helper to derive `<parent>/<stem><suffix>.pdf` when `--output` is omitted.
@@ -1107,6 +1114,37 @@ pub fn run_command(cmd: Commands) -> Result<()> {
 
         Commands::InstallCli { dir, force } => {
             install_cli(dir.as_deref(), force)?;
+        }
+
+        Commands::Update { check } => {
+            match pdf_ui::updater::check_and_install_update(!check) {
+                Ok(pdf_ui::updater::UpdateOutcome::UpToDate { current }) => {
+                    println!("adobesucks v{current} is already up to date.");
+                }
+                Ok(pdf_ui::updater::UpdateOutcome::UpdateAvailable {
+                    current,
+                    latest,
+                    release_url,
+                    asset_url,
+                }) => {
+                    println!("Update available: v{current} -> v{latest}");
+                    println!("Release: {release_url}");
+                    if asset_url.is_none() {
+                        println!(
+                            "Note: No pre-built archive matched this platform; download manually from the release page."
+                        );
+                    }
+                }
+                Ok(pdf_ui::updater::UpdateOutcome::Updated {
+                    from,
+                    to,
+                    release_url,
+                }) => {
+                    println!("Updated adobesucks v{from} -> v{to}!");
+                    println!("Release notes: {release_url}");
+                }
+                Err(err) => bail!("Update check failed: {err}"),
+            }
         }
     }
 

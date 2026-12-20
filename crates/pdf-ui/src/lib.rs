@@ -16,6 +16,7 @@ pub mod sidebar;
 pub mod state;
 pub mod theme;
 pub mod toolbar;
+pub mod updater;
 pub mod widgets;
 
 use crate::state::{
@@ -234,6 +235,15 @@ impl AdobeSucksApp {
         this.prerender_active(cx);
         this.debug_modal_from_env(cx);
 
+        // Automatically scan for and install updates in the background on normal launches.
+        if !cfg!(test)
+            && !this.launch_opts.background
+            && this.launch_opts.screenshot_path.is_none()
+            && !updater::auto_update_disabled()
+        {
+            this.spawn_update_check(true, false, cx);
+        }
+
         // Watch for subsequent Finder "Open With -> adobesucks" events while running.
         if !this.launch_opts.background {
             let pending = pending_urls.clone();
@@ -331,6 +341,58 @@ impl AdobeSucksApp {
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    fn spawn_update_check(&self, apply: bool, notify_if_up_to_date: bool, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { updater::check_and_install_update(apply) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                match outcome {
+                    Ok(updater::UpdateOutcome::Updated { from, to, .. }) => {
+                        app.toast(
+                            ToastKind::Success,
+                            format!("Updated adobesucks v{from} → v{to}"),
+                            Some("Restart adobesucks to launch the new version.".into()),
+                            cx,
+                        );
+                    }
+                    Ok(updater::UpdateOutcome::UpdateAvailable { latest, release_url, .. }) => {
+                        app.toast(
+                            ToastKind::Info,
+                            format!("adobesucks v{latest} is available"),
+                            Some(release_url),
+                            cx,
+                        );
+                    }
+                    Ok(updater::UpdateOutcome::UpToDate { current }) => {
+                        if notify_if_up_to_date {
+                            app.toast(
+                                ToastKind::Info,
+                                format!("adobesucks v{current} is up to date"),
+                                None,
+                                cx,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        log::debug!("Auto-update check skipped/failed: {err}");
+                        if notify_if_up_to_date {
+                            app.toast(
+                                ToastKind::Warning,
+                                "Update check failed",
+                                Some(err),
+                                cx,
+                            );
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 
     fn toast(
         &mut self,
@@ -871,6 +933,15 @@ impl AdobeSucksApp {
             UiAction::OpenChoicePopup { name, anchor } => self.open_choice_popup(name, anchor, cx),
             UiAction::ChoosePopupOption(i) => self.choose_popup_option(i, cx),
             UiAction::CloseChoicePopup => {}
+            UiAction::CheckForUpdates => {
+                self.toast(
+                    ToastKind::Info,
+                    "Checking for updates…",
+                    Some(format!("Current version: v{}", updater::CURRENT_VERSION)),
+                    cx,
+                );
+                self.spawn_update_check(true, true, cx);
+            }
             UiAction::CloseModal => {
                 self.state.active_modal = ModalKind::None;
                 self.state.text_focus = None;

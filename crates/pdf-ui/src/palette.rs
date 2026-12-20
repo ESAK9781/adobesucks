@@ -218,6 +218,12 @@ pub static COMMANDS: &[CommandItem] = &[
         keywords: "help keys hotkeys bindings cheatsheet shortcuts",
     },
     CommandItem {
+        id: "app.check_updates",
+        title: "Check for Updates",
+        category: "Help",
+        keywords: "update upgrade version release github self-update",
+    },
+    CommandItem {
         id: "fixture.form",
         title: "Load Sample Fixture: Interactive Form",
         category: "Sample",
@@ -415,6 +421,7 @@ pub fn action_for_command(id: &str, state: &WorkspaceState) -> UiAction {
         "view.toggle_sidebar" => UiAction::ToggleLeftSidebar,
         "view.toggle_inspector" => UiAction::ToggleRightInspector,
         "view.shortcuts" => UiAction::OpenModal(ModalKind::ShortcutsHelp),
+        "app.check_updates" => UiAction::CheckForUpdates,
         "fixture.form" => UiAction::NewSampleDocument("form".to_string()),
         "fixture.locked" => UiAction::NewSampleDocument("locked".to_string()),
         "fixture.xfa" => UiAction::NewSampleDocument("xfa".to_string()),

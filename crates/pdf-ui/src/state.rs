@@ -606,6 +606,8 @@ pub enum UiAction {
     /// Choose (or, for multi-select, toggle) the option at this index of the open popup.
     ChoosePopupOption(usize),
     CloseChoicePopup,
+    /// Manually trigger a background check + install for updates from GitHub Releases.
+    CheckForUpdates,
 }
 
 /// Option popup anchored under a dropdown / list box field.

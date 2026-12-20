@@ -16,6 +16,18 @@
   <img src="https://img.shields.io/badge/Privacy-Zero%20Uploads-black?style=flat-square" alt="Zero Uploads" />
 </p>
 
+<p align="center">
+  <strong>
+    <a href="https://esak9781.github.io/adobesucks/">Live Site</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://esak9781.github.io/adobesucks/about/">About &amp; Downloads</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://esak9781.github.io/adobesucks/app.html">Launch WebAssembly Studio</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/ESAK9781/adobesucks/releases/latest">GitHub Releases</a>
+  </strong>
+</p>
+
 ---
 
 `adobesucks` is an all-in-one PDF toolkit that runs natively on your desktop (GPUI), in your terminal (CLI), and 100% locally in your browser (WebAssembly — zero server uploads). It strips Adobe DRM/locks, converts Dynamic XFA forms into standard PDFs, flattens PDF Portfolios, nukes stubborn restricted files while preserving signed signatures and restoring fillable fields, and signs documents with CAC/PKCS#11 smartcards or macOS Keychain certificates.
@@ -28,6 +40,7 @@
 - **PDF Portfolio Flattener (`flatten-portfolio`)**: Unpacks Adobe PDF Portfolios (embedded `/Collection` attachments) into a single standard bookmarked PDF, optionally skipping the Adobe cover sheet.
 - **Page &amp; Document Tools**: Merge (with optional `--de-adobe` and `--nuke` pipelines), split by page ranges, reorder/delete/rotate pages, diagonal text watermarks, sequential Bates numbering, AcroForm editing, annotations, and high-DPI PNG page rendering.
 - **CAC / PKCS#11 &amp; Keychain Signing (Desktop)**: Cryptographic PDF signing in the desktop GUI via hardware smartcards/CAC (PKCS#11), macOS Keychain identities, and PKCS#12, plus CLI certificate discovery (`adobesucks certs`).
+- **Automatic Self-Updates**: Desktop builds automatically scan for and install new [GitHub Releases](https://github.com/ESAK9781/adobesucks/releases/latest) in the background, or you can update on demand via `adobesucks update`.
 
 ## Quick Start
 
@@ -199,6 +212,14 @@ Installs the `adobesucks` symlink onto `PATH` (auto-detects `/opt/homebrew/bin`,
 
 ```bash
 adobesucks install-cli
+```
+
+### `update`
+
+Checks GitHub Releases for a newer version and updates `adobesucks` in place (desktop builds also check and install updates automatically in the background).
+
+```bash
+adobesucks update
 ```
 
 ## Workspace Architecture
