@@ -18,14 +18,14 @@ jobs:
       matrix:
         include:
           - name: macos-arm64
-            os: macos-14
+            os: macos-latest
             target: aarch64-apple-darwin
             asset_name: adobesucks-macos-arm64.tar.gz
             installer_name: adobesucks-macos-arm64.pkg
             bin_name: adobesucks
             archive: tar.gz
           - name: macos-x86_64
-            os: macos-14
+            os: macos-latest
             target: x86_64-apple-darwin
             asset_name: adobesucks-macos-x86_64.tar.gz
             installer_name: adobesucks-macos-x86_64.pkg
