@@ -2315,7 +2315,44 @@ function toggleRightSidebar() {
 // Event Wiring
 // ---------------------------------------------------------------------------
 
+function closeAllDropdowns() {
+  document.querySelectorAll('[data-dropdown].is-open').forEach((dd) => {
+    dd.classList.remove('is-open');
+    dd.querySelector('.toolbar-dropdown-trigger')?.setAttribute('aria-expanded', 'false');
+    dd.querySelector('.toolbar-menu')?.classList.add('hidden');
+  });
+}
+
 function bindEvents() {
+  // Organized Toolbar Dropdown Menus
+  document.querySelectorAll('[data-dropdown]').forEach((dd) => {
+    const trigger = dd.querySelector('.toolbar-dropdown-trigger');
+    const menu = dd.querySelector('.toolbar-menu');
+    if (!trigger || !menu) return;
+
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = !dd.classList.contains('is-open');
+      closeAllDropdowns();
+      if (willOpen) {
+        dd.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+        menu.classList.remove('hidden');
+      }
+    });
+
+    menu.addEventListener('click', (e) => {
+      if (e.target.closest('button.menu-item, a.menu-item')) {
+        closeAllDropdowns();
+      }
+    });
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-dropdown]')) {
+      closeAllDropdowns();
+    }
+  });
+
   // Sidebars & tabs
   els.btnToggleLeft.addEventListener('click', toggleLeftSidebar);
   els.btnToggleRight.addEventListener('click', toggleRightSidebar);
@@ -2356,6 +2393,7 @@ function bindEvents() {
   els.selectSample.addEventListener('change', () => {
     const kind = els.selectSample.value;
     els.selectSample.value = '';
+    closeAllDropdowns();
     if (kind) loadSample(kind);
   });
   document.querySelectorAll('[data-sample-kind]').forEach((card) => {
@@ -2527,6 +2565,7 @@ function bindEvents() {
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      closeAllDropdowns();
       if (anyModalOpen()) {
         closeAllModals();
         return;
