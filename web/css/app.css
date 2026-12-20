@@ -897,6 +897,197 @@ button:disabled {
   display: block;
 }
 
+/* Interactive PDF Canvas Overlay (Direct Form & Text Editing) */
+
+.canvas-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.canvas-overlay.text-tool-active {
+  pointer-events: auto;
+  cursor: text;
+}
+
+.btn.btn-tool-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-0);
+}
+
+.overlay-field {
+  position: absolute;
+  pointer-events: auto;
+  box-sizing: border-box;
+  border-radius: 2px;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.overlay-text-input,
+.overlay-select {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 1px 4px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: rgba(59, 130, 246, 0.06);
+  color: transparent;
+  caret-color: #111827;
+  font-family: Helvetica, Arial, sans-serif;
+  line-height: 1.2;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.overlay-text-input:hover,
+.overlay-select:hover {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.55);
+}
+
+.overlay-text-input:focus,
+.overlay-select:focus {
+  background: rgba(255, 255, 255, 0.96);
+  color: #111827;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(255, 59, 92, 0.28);
+  z-index: 12;
+}
+
+.overlay-text-input:disabled,
+.overlay-select:disabled {
+  background: rgba(245, 166, 35, 0.08);
+  border-color: rgba(245, 166, 35, 0.35);
+  cursor: not-allowed;
+}
+
+.overlay-select {
+  cursor: pointer;
+  appearance: auto;
+}
+
+.overlay-select option {
+  color: #111827;
+  background: #ffffff;
+}
+
+.overlay-check-hit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: rgba(59, 130, 246, 0.06);
+  cursor: pointer;
+  padding: 0;
+}
+
+.overlay-check-hit:hover {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.7);
+}
+
+.overlay-check-hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.overlay-check-hit:disabled {
+  background: rgba(245, 166, 35, 0.1);
+  border-color: rgba(245, 166, 35, 0.4);
+  cursor: not-allowed;
+}
+
+.overlay-sig {
+  border: 1px dashed rgba(245, 166, 35, 0.65);
+  background: rgba(245, 166, 35, 0.06);
+  pointer-events: auto;
+  cursor: default;
+}
+
+.overlay-sig.is-signed {
+  border-color: rgba(45, 212, 160, 0.55);
+  background: rgba(45, 212, 160, 0.05);
+}
+
+.overlay-annot {
+  position: absolute;
+  pointer-events: auto;
+  box-sizing: border-box;
+  border: 1px dashed transparent;
+  border-radius: 3px;
+}
+
+.overlay-annot:hover,
+.overlay-annot:focus-within {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  z-index: 14;
+}
+
+.overlay-annot-textarea {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: #111827;
+  font-family: Helvetica, Arial, sans-serif;
+  line-height: 1.25;
+  outline: none;
+  resize: none;
+  box-sizing: border-box;
+}
+
+.overlay-annot:hover .overlay-annot-textarea,
+.overlay-annot:focus-within .overlay-annot-textarea,
+.overlay-annot.is-new .overlay-annot-textarea {
+  color: #111827;
+}
+
+.overlay-annot.is-new {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  z-index: 16;
+}
+
+.overlay-annot-delete {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #1b1e25;
+  color: #f5f6f8;
+  font-size: 13px;
+  line-height: 1;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.overlay-annot:hover .overlay-annot-delete,
+.overlay-annot:focus-within .overlay-annot-delete {
+  display: flex;
+}
+
+.overlay-annot-delete:hover {
+  background: var(--danger);
+}
+
 .viewport-statusbar {
   display: flex;
   align-items: center;

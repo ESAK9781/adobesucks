@@ -439,6 +439,27 @@ impl WasmPdfDoc {
         Ok(())
     }
 
+    /// Update the text contents of an existing annotation (e.g. FreeText or TextNote).
+    pub fn set_annotation_contents(
+        &mut self,
+        page_index: usize,
+        annot_id: &str,
+        contents: &str,
+    ) -> Result<bool, JsValue> {
+        let updated = pdf_engine::annotations::set_annotation_contents(
+            &mut self.doc.doc,
+            page_index,
+            annot_id,
+            contents,
+        )
+        .map_err(js_err)?;
+        if updated {
+            self.doc.dirty = true;
+            self.doc.sync_bytes().map_err(js_err)?;
+        }
+        Ok(updated)
+    }
+
     /// Remove an annotation by page index and ID.
     pub fn remove_annotation(&mut self, page_index: usize, annot_id: &str) -> Result<bool, JsValue> {
         let removed =

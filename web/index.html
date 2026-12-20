@@ -18,7 +18,7 @@
     <!-- Top Toolbar -->
     <header class="toolbar" role="toolbar" aria-label="PDF Studio Toolbar">
       <div class="toolbar-group">
-        <a class="brand-link" href="/" title="Back to adobesucks home">
+        <a class="brand-link" href="./" title="adobesucks WebAssembly PDF Studio">
           <img class="brand-logo" src="./assets/logo.png" alt="" onerror="this.style.display='none'">
           <span class="brand-name">adobesucks</span>
           <span class="pill-wasm">WASM</span>
@@ -76,6 +76,7 @@
 
       <!-- Tools Group -->
       <div class="toolbar-group" aria-label="PDF Tools">
+        <button id="btn-tool-text" class="btn btn-ghost" type="button" disabled title="Add text directly on the PDF canvas (T)" aria-pressed="false">Add Text</button>
         <button id="btn-watermark" class="btn btn-ghost" type="button" disabled title="Add diagonal watermark">Watermark</button>
         <button id="btn-bates" class="btn btn-ghost" type="button" disabled title="Add Bates numbering">Bates</button>
         <button id="btn-split" class="btn btn-ghost" type="button" disabled title="Split or extract page range">Split</button>
@@ -256,6 +257,7 @@
         <div id="canvas-stage" class="canvas-stage hidden">
           <div class="canvas-frame">
             <canvas id="pdf-canvas"></canvas>
+            <div id="canvas-overlay" class="canvas-overlay" aria-label="Interactive PDF fields and text overlay"></div>
           </div>
         </div>
 

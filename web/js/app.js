@@ -20,6 +20,9 @@ const state = {
   mergeQueue: [], // Array<{ name: string, bytes: Uint8Array }>
   activeLeftTab: 'pages',
   activeRightTab: 'health',
+  tool: 'select', // 'select' | 'text'
+  canvasCssW: 0,
+  canvasCssH: 0,
 };
 
 // ---------------------------------------------------------------------------
@@ -44,6 +47,7 @@ const els = {
   btnXfa: $('btn-xfa'),
   btnPortfolio: $('btn-portfolio'),
   btnAutoDeadobe: $('btn-auto-deadobe'),
+  btnToolText: $('btn-tool-text'),
   btnWatermark: $('btn-watermark'),
   btnBates: $('btn-bates'),
   btnSplit: $('btn-split'),
@@ -84,6 +88,7 @@ const els = {
   engineVersionLabel: $('engine-version-label'),
   canvasStage: $('canvas-stage'),
   pdfCanvas: $('pdf-canvas'),
+  canvasOverlay: $('canvas-overlay'),
   statusFilename: $('status-filename'),
   statusMeta: $('status-meta'),
 
@@ -411,6 +416,14 @@ function updateToolbarState() {
     !hasDoc || !(snap.portfolio?.is_portfolio && snap.portfolio?.embedded_files?.length > 0);
   els.btnAutoDeadobe.disabled = !hasDoc;
 
+  if (els.btnToolText) {
+    els.btnToolText.disabled = !hasDoc;
+    els.btnToolText.classList.toggle('btn-tool-active', hasDoc && state.tool === 'text');
+    els.btnToolText.setAttribute('aria-pressed', String(hasDoc && state.tool === 'text'));
+  }
+  if (els.canvasOverlay) {
+    els.canvasOverlay.classList.toggle('text-tool-active', hasDoc && state.tool === 'text');
+  }
   els.btnWatermark.disabled = !hasDoc;
   els.btnBates.disabled = !hasDoc;
   els.btnSplit.disabled = !hasDoc;
@@ -556,12 +569,14 @@ function computeFitScale() {
   state.scale = clamp(Math.min(fitW, fitH), 0.35, 2.5);
 }
 
-function renderCurrentPage() {
+function renderCurrentPage({ rebuildOverlay = true } = {}) {
   if (!state.doc || !state.snapshot || state.snapshot.page_count === 0) return;
 
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
   const renderScale = clamp(state.scale * dpr, 0.25, 6.0);
 
+  let cssW = 0;
+  let cssH = 0;
   let buf;
   try {
     buf = state.doc.render_page(state.currentPage, renderScale);
@@ -569,11 +584,16 @@ function renderCurrentPage() {
     const h = buf.height;
     const rgba = buf.rgba();
 
+    cssW = Math.round((w / renderScale) * state.scale);
+    cssH = Math.round((h / renderScale) * state.scale);
+
     const canvas = els.pdfCanvas;
     canvas.width = w;
     canvas.height = h;
-    canvas.style.width = `${Math.round((w / renderScale) * state.scale)}px`;
-    canvas.style.height = `${Math.round((h / renderScale) * state.scale)}px`;
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+    state.canvasCssW = cssW;
+    state.canvasCssH = cssH;
 
     const ctx = canvas.getContext('2d');
     const clamped = new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength);
@@ -584,8 +604,431 @@ function renderCurrentPage() {
     if (buf) buf.free();
   }
 
+  if (rebuildOverlay && cssW > 0 && cssH > 0) {
+    renderCanvasOverlay(cssW, cssH);
+  }
+
   updateToolbarState();
   updateActiveThumbnailHighlight();
+}
+
+// ---------------------------------------------------------------------------
+// Interactive Canvas Overlay (Direct Form Filling & Inline Text Editing)
+// ---------------------------------------------------------------------------
+
+function setTool(nextTool) {
+  state.tool = nextTool === 'text' ? 'text' : 'select';
+  updateToolbarState();
+  if (state.tool === 'text') {
+    showToast('Click anywhere on the PDF to add text (Esc to cancel).', 'info', 2800);
+  }
+}
+
+function pageDisplaySize(page) {
+  const rot = ((page.rotation || 0) % 360 + 360) % 360;
+  return rot === 90 || rot === 270
+    ? [page.height_pt, page.width_pt]
+    : [page.width_pt, page.height_pt];
+}
+
+function pdfToDisplay(page, x, y) {
+  const w = page.width_pt;
+  const h = page.height_pt;
+  const ox = page.origin_x || 0;
+  const oy = page.origin_y || 0;
+  const u = x - ox;
+  const v = h - (y - oy);
+  const rot = ((page.rotation || 0) % 360 + 360) % 360;
+  if (rot === 90) return [h - v, u];
+  if (rot === 180) return [w - u, h - v];
+  if (rot === 270) return [v, w - u];
+  return [u, v];
+}
+
+function displayToPdf(page, dx, dy) {
+  const w = page.width_pt;
+  const h = page.height_pt;
+  const ox = page.origin_x || 0;
+  const oy = page.origin_y || 0;
+  const rot = ((page.rotation || 0) % 360 + 360) % 360;
+  let u;
+  let v;
+  if (rot === 90) {
+    u = dy;
+    v = h - dx;
+  } else if (rot === 180) {
+    u = w - dx;
+    v = h - dy;
+  } else if (rot === 270) {
+    u = w - dy;
+    v = dx;
+  } else {
+    u = dx;
+    v = dy;
+  }
+  return [u + ox, h - v + oy];
+}
+
+function pdfRectToCss(page, rect, cssW, cssH) {
+  const [dispW, dispH] = pageDisplaySize(page);
+  if (!dispW || !dispH) return { left: 0, top: 0, width: 0, height: 0 };
+  const [ax, ay] = pdfToDisplay(page, rect.x1, rect.y1);
+  const [bx, by] = pdfToDisplay(page, rect.x2, rect.y2);
+  const sx = cssW / dispW;
+  const sy = cssH / dispH;
+  return {
+    left: Math.min(ax, bx) * sx,
+    top: Math.min(ay, by) * sy,
+    width: Math.abs(ax - bx) * sx,
+    height: Math.abs(ay - by) * sy,
+  };
+}
+
+function renderCanvasOverlay(cssW, cssH) {
+  const overlay = els.canvasOverlay;
+  if (!overlay) return;
+  clearNode(overlay);
+
+  const snap = state.snapshot;
+  const page = snap?.pages?.[state.currentPage];
+  if (!snap || !page) return;
+
+  overlay.style.width = `${cssW}px`;
+  overlay.style.height = `${cssH}px`;
+
+  // 1. Editable FreeText & TextNote annotations on this page
+  const annots = (snap.annotations || []).filter(
+    (a) => a.page_index === state.currentPage && (a.kind === 'FreeText' || a.kind === 'TextNote')
+  );
+  for (const annot of annots) {
+    const box = pdfRectToCss(page, annot.rect, cssW, cssH);
+    if (box.width < 4 || box.height < 4) continue;
+
+    const wrap = el('div', 'overlay-annot');
+    wrap.style.left = `${box.left}px`;
+    wrap.style.top = `${box.top}px`;
+    wrap.style.width = `${Math.max(box.width, 40)}px`;
+    wrap.style.height = `${Math.max(box.height, 22)}px`;
+    wrap.title = 'Click to edit text directly on the PDF';
+
+    const ta = document.createElement('textarea');
+    ta.className = 'overlay-annot-textarea';
+    ta.value = annot.contents || '';
+    ta.style.fontSize = `${clamp(Math.round(12 * state.scale), 10, 28)}px`;
+    ta.setAttribute('aria-label', 'Edit PDF text annotation');
+
+    let timer = null;
+    const commitAnnot = (rebuildAfter = false) => {
+      if (!state.doc) return;
+      try {
+        state.doc.set_annotation_contents(state.currentPage, annot.id, ta.value);
+        refreshSnapshot();
+        updateToolbarState();
+        renderCurrentPage({ rebuildOverlay: rebuildAfter });
+        renderSingleThumbnail(state.currentPage);
+      } catch (err) {
+        showToast(`Could not update text: ${errMsg(err)}`, 'danger');
+      }
+    };
+
+    ta.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => commitAnnot(false), 200);
+    });
+    ta.addEventListener('blur', () => {
+      clearTimeout(timer);
+      if (ta.value !== (annot.contents || '')) {
+        commitAnnot(true);
+      }
+    });
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        ta.blur();
+      }
+    });
+
+    const delBtn = el('button', 'overlay-annot-delete', '\u00d7');
+    delBtn.type = 'button';
+    delBtn.title = 'Delete text';
+    delBtn.setAttribute('aria-label', 'Delete text annotation');
+    delBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!state.doc) return;
+      try {
+        state.doc.remove_annotation(state.currentPage, annot.id);
+        refreshAll({ rebuildThumbs: false });
+        renderSingleThumbnail(state.currentPage);
+        showToast('Removed text annotation.', 'ok', 2000);
+      } catch (err) {
+        showToast(`Could not remove text: ${errMsg(err)}`, 'danger');
+      }
+    });
+
+    wrap.append(ta, delBtn);
+    overlay.appendChild(wrap);
+  }
+
+  // 2. Interactive AcroForm fields directly on this page
+  const fields = (snap.form_fields || []).filter((f) => f.page_index === state.currentPage);
+  for (const field of fields) {
+    const kind = normalizeFieldKind(field.kind);
+    const box = pdfRectToCss(page, field.rect, cssW, cssH);
+    if (box.width < 3 || box.height < 3) continue;
+
+    const readonlyTip = field.is_readonly
+      ? `${field.name} (Read-only — click Strip Locks to unlock)`
+      : field.tooltip || field.name;
+
+    if (kind === 'Text') {
+      const wrap = el('div', 'overlay-field');
+      wrap.style.left = `${box.left}px`;
+      wrap.style.top = `${box.top}px`;
+      wrap.style.width = `${box.width}px`;
+      wrap.style.height = `${box.height}px`;
+
+      const input = field.is_multiline
+        ? document.createElement('textarea')
+        : document.createElement('input');
+      if (!field.is_multiline) input.type = 'text';
+      input.className = 'overlay-text-input';
+      input.value = field.value ?? '';
+      input.disabled = Boolean(field.is_readonly);
+      input.title = readonlyTip;
+      input.setAttribute('aria-label', field.name);
+      const fontSize = field.is_multiline
+        ? clamp(Math.round(11 * state.scale), 9, 22)
+        : clamp(Math.round(Math.min(box.height * 0.68, 13 * state.scale)), 9, 22);
+      input.style.fontSize = `${fontSize}px`;
+
+      let timer = null;
+      let lastCommitted = input.value;
+      const commitField = (rebuildOverlayAfter = false) => {
+        if (!state.doc) return;
+        if (input.value === lastCommitted && !rebuildOverlayAfter) return;
+        try {
+          state.doc.set_field_value(field.name, input.value);
+          lastCommitted = input.value;
+          refreshSnapshot();
+          updateToolbarState();
+          renderCurrentPage({ rebuildOverlay: rebuildOverlayAfter });
+          renderSingleThumbnail(state.currentPage);
+          renderFormsInspector();
+        } catch (err) {
+          showToast(`Could not update ${field.name}: ${errMsg(err)}`, 'danger');
+        }
+      };
+
+      input.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => commitField(false), 180);
+      });
+      input.addEventListener('blur', () => {
+        clearTimeout(timer);
+        if (input.value !== lastCommitted) {
+          commitField(true);
+        }
+      });
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          input.blur();
+        } else if (e.key === 'Enter' && !field.is_multiline) {
+          e.preventDefault();
+          clearTimeout(timer);
+          commitField(true);
+          input.blur();
+        }
+      });
+
+      wrap.appendChild(input);
+      overlay.appendChild(wrap);
+    } else if (kind === 'Dropdown' || kind === 'ListBox') {
+      const wrap = el('div', 'overlay-field');
+      wrap.style.left = `${box.left}px`;
+      wrap.style.top = `${box.top}px`;
+      wrap.style.width = `${box.width}px`;
+      wrap.style.height = `${box.height}px`;
+
+      const sel = document.createElement('select');
+      sel.className = 'overlay-select';
+      sel.disabled = Boolean(field.is_readonly);
+      sel.title = readonlyTip;
+      sel.setAttribute('aria-label', field.name);
+      sel.style.fontSize = `${clamp(Math.round(Math.min(box.height * 0.68, 13 * state.scale)), 9, 22)}px`;
+
+      const opts = Array.isArray(field.options) ? [...field.options] : [];
+      const cur = field.value ?? '';
+      if (cur && !opts.includes(cur)) opts.unshift(cur);
+      if (opts.length === 0) opts.push('');
+      for (const optVal of opts) {
+        const opt = document.createElement('option');
+        opt.value = optVal;
+        opt.textContent = optVal || '(empty)';
+        if (optVal === cur) opt.selected = true;
+        sel.appendChild(opt);
+      }
+
+      sel.addEventListener('change', () => {
+        if (!state.doc) return;
+        try {
+          state.doc.set_field_value(field.name, sel.value);
+          refreshAfterFieldEdit({ pageIndex: state.currentPage });
+        } catch (err) {
+          showToast(`Could not update ${field.name}: ${errMsg(err)}`, 'danger');
+        }
+      });
+
+      wrap.appendChild(sel);
+      overlay.appendChild(wrap);
+    } else if (kind === 'Checkbox') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'overlay-field overlay-check-hit';
+      btn.style.left = `${box.left}px`;
+      btn.style.top = `${box.top}px`;
+      btn.style.width = `${Math.max(box.width, 14)}px`;
+      btn.style.height = `${Math.max(box.height, 14)}px`;
+      btn.disabled = Boolean(field.is_readonly);
+      btn.title = readonlyTip;
+      btn.setAttribute('role', 'checkbox');
+      btn.setAttribute('aria-checked', String(Boolean(field.is_checked)));
+      btn.setAttribute('aria-label', field.name);
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!state.doc) return;
+        try {
+          state.doc.set_checkbox(field.name, !field.is_checked);
+          refreshAfterFieldEdit({ pageIndex: state.currentPage });
+        } catch (err) {
+          showToast(`Could not toggle ${field.name}: ${errMsg(err)}`, 'danger');
+        }
+      });
+      overlay.appendChild(btn);
+    } else if (kind === 'Radio') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'overlay-field overlay-check-hit';
+      btn.style.left = `${box.left}px`;
+      btn.style.top = `${box.top}px`;
+      btn.style.width = `${Math.max(box.width, 14)}px`;
+      btn.style.height = `${Math.max(box.height, 14)}px`;
+      btn.disabled = Boolean(field.is_readonly);
+      btn.title = readonlyTip;
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(Boolean(field.is_checked)));
+      btn.setAttribute('aria-label', `${field.name}: ${field.export_value || 'option'}`);
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!state.doc) return;
+        try {
+          state.doc.set_radio(field.name, field.export_value || null);
+          refreshAfterFieldEdit({ pageIndex: state.currentPage });
+        } catch (err) {
+          showToast(`Could not select ${field.name}: ${errMsg(err)}`, 'danger');
+        }
+      });
+      overlay.appendChild(btn);
+    } else if (kind === 'Signature') {
+      const sig = el('div', `overlay-field overlay-sig${field.is_signed ? ' is-signed' : ''}`);
+      sig.style.left = `${box.left}px`;
+      sig.style.top = `${box.top}px`;
+      sig.style.width = `${box.width}px`;
+      sig.style.height = `${box.height}px`;
+      sig.title = field.is_signed
+        ? `${field.name} — Signed (preserved by Nuke)`
+        : `${field.name} — Unsigned signature block`;
+      overlay.appendChild(sig);
+    }
+  }
+}
+
+function startNewCanvasTextAt(clientX, clientY) {
+  if (!state.doc || !state.snapshot) return;
+  const page = state.snapshot.pages?.[state.currentPage];
+  const overlay = els.canvasOverlay;
+  if (!page || !overlay || !state.canvasCssW || !state.canvasCssH) return;
+
+  const rect = overlay.getBoundingClientRect();
+  const clickX = clamp(clientX - rect.left, 0, Math.max(0, state.canvasCssW - 120));
+  const clickY = clamp(clientY - rect.top, 0, Math.max(0, state.canvasCssH - 32));
+  const boxW = Math.min(200 * state.scale, state.canvasCssW - clickX);
+  const boxH = Math.min(44 * state.scale, state.canvasCssH - clickY);
+
+  const wrap = el('div', 'overlay-annot is-new');
+  wrap.style.left = `${clickX}px`;
+  wrap.style.top = `${clickY}px`;
+  wrap.style.width = `${Math.max(120, boxW)}px`;
+  wrap.style.height = `${Math.max(32, boxH)}px`;
+
+  const ta = document.createElement('textarea');
+  ta.className = 'overlay-annot-textarea';
+  ta.placeholder = 'Type text…';
+  ta.style.fontSize = `${clamp(Math.round(12 * state.scale), 10, 28)}px`;
+
+  let finalized = false;
+  const finish = (save) => {
+    if (finalized) return;
+    finalized = true;
+    const text = ta.value.trim();
+    wrap.remove();
+    setTool('select');
+    if (!save || !text || !state.doc) return;
+
+    const [dispW, dispH] = pageDisplaySize(page);
+    const sx = dispW / state.canvasCssW;
+    const sy = dispH / state.canvasCssH;
+    const [x1, y1] = displayToPdf(page, clickX * sx, clickY * sy);
+    const [x2, y2] = displayToPdf(
+      page,
+      (clickX + Math.max(120, boxW)) * sx,
+      (clickY + Math.max(32, boxH)) * sy
+    );
+
+    const annot = {
+      id: `ft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      page_index: state.currentPage,
+      kind: 'FreeText',
+      rect: {
+        x1: Math.min(x1, x2),
+        y1: Math.min(y1, y2),
+        x2: Math.max(x1, x2),
+        y2: Math.max(y1, y2),
+      },
+      contents: text,
+      author: 'adobesucks',
+      color: [0.07, 0.09, 0.15],
+      opacity: 1.0,
+      ink_paths: [],
+    };
+    try {
+      state.doc.add_annotation_json(JSON.stringify(annot));
+      refreshAll({ rebuildThumbs: false });
+      renderSingleThumbnail(state.currentPage);
+      showToast('Added text to PDF.', 'ok', 2200);
+    } catch (err) {
+      showToast(`Could not add text: ${errMsg(err)}`, 'danger');
+    }
+  };
+
+  ta.addEventListener('blur', () => finish(true));
+  ta.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      finish(false);
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      finish(true);
+    }
+  });
+
+  wrap.appendChild(ta);
+  overlay.appendChild(wrap);
+  ta.focus();
 }
 
 function goToPage(index) {
@@ -1688,6 +2131,18 @@ function bindEvents() {
 
   // Tools
   els.btnInsertBlank.addEventListener('click', insertBlankPage);
+  if (els.btnToolText) {
+    els.btnToolText.addEventListener('click', () => {
+      setTool(state.tool === 'text' ? 'select' : 'text');
+    });
+  }
+  if (els.canvasOverlay) {
+    els.canvasOverlay.addEventListener('click', (e) => {
+      if (state.tool !== 'text') return;
+      if (e.target !== els.canvasOverlay) return;
+      startNewCanvasTextAt(e.clientX, e.clientY);
+    });
+  }
 
   els.btnWatermark.addEventListener('click', () => openModal(els.modalWatermark));
   els.wmOpacity.addEventListener('input', () => {
@@ -1816,9 +2271,15 @@ function bindEvents() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && anyModalOpen()) {
-      closeAllModals();
-      return;
+    if (e.key === 'Escape') {
+      if (anyModalOpen()) {
+        closeAllModals();
+        return;
+      }
+      if (state.tool === 'text') {
+        setTool('select');
+        return;
+      }
     }
 
     if ((e.metaKey || e.ctrlKey) && (e.key || '').toLowerCase() === 'k') {
@@ -1839,6 +2300,9 @@ function bindEvents() {
     if (e.key === '/') {
       e.preventDefault();
       focusSearch();
+    } else if ((e.key || '').toLowerCase() === 't') {
+      e.preventDefault();
+      setTool(state.tool === 'text' ? 'select' : 'text');
     } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
       e.preventDefault();
       goToPage(state.currentPage - 1);
