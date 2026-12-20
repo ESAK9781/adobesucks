@@ -366,12 +366,10 @@ fn install_macos(
     let services_dir = macos_services_dir(override_dir)?;
     let mut installed = Vec::new();
     for spec in specs {
-        let bundle = services_dir.join(format!("{}.workflow", spec.title));
         if spec.enabled {
+            let bundle = services_dir.join(format!("{}.workflow", spec.title));
             write_macos_workflow(&services_dir, exe, spec)?;
             installed.push(format!("{} -> {}", spec.title, bundle.display()));
-        } else if bundle.exists() {
-            let _ = std::fs::remove_dir_all(&bundle);
         }
     }
     if override_dir.is_none() {
@@ -416,9 +414,6 @@ fn install_windows(exe: &Path, specs: &[ActionSpec]) -> Result<Vec<String>> {
             spec.id
         );
         if !spec.enabled {
-            let _ = std::process::Command::new("reg")
-                .args(["delete", &base_key, "/f"])
-                .status();
             continue;
         }
         let cmd_key = format!(r"{base_key}\command");
@@ -493,7 +488,6 @@ fn install_linux(
     for spec in specs {
         let nautilus_script = nautilus_dir.join(spec.title);
         if !spec.enabled {
-            let _ = std::fs::remove_file(&nautilus_script);
             continue;
         }
         let args = if spec.cli_args.is_empty() {

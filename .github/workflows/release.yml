@@ -1,4 +1,4 @@
-name: Release Desktop Binaries
+name: Release Desktop Installers & Binaries
 
 on:
   push:
@@ -21,30 +21,44 @@ jobs:
             os: macos-14
             target: aarch64-apple-darwin
             asset_name: adobesucks-macos-arm64.tar.gz
+            installer_name: adobesucks-macos-arm64.pkg
             bin_name: adobesucks
             archive: tar.gz
           - name: macos-x86_64
             os: macos-14
             target: x86_64-apple-darwin
             asset_name: adobesucks-macos-x86_64.tar.gz
+            installer_name: adobesucks-macos-x86_64.pkg
             bin_name: adobesucks
             archive: tar.gz
           - name: linux-x86_64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             asset_name: adobesucks-linux-x86_64.tar.gz
+            installer_name: adobesucks-linux-x86_64.run
             bin_name: adobesucks
             archive: tar.gz
           - name: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
             asset_name: adobesucks-windows-x86_64.zip
+            installer_name: adobesucks-windows-x86_64-setup.exe
             bin_name: adobesucks.exe
             archive: zip
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve release version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER=$(awk '/^version = /{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)
+          fi
+          echo "RELEASE_VERSION=${VER:-0.1.0}" >> "$GITHUB_ENV"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -73,7 +87,7 @@ jobs:
       - name: Build adobesucks release binary
         run: cargo build --locked --release --target ${{ matrix.target }} --bin adobesucks
 
-      - name: Package release archive (tar.gz)
+      - name: Package auto-updater archive (tar.gz)
         if: matrix.archive == 'tar.gz'
         shell: bash
         run: |
@@ -82,7 +96,7 @@ jobs:
           cp README.md dist/stage/
           tar -C dist/stage -czf "dist/${{ matrix.asset_name }}" "${{ matrix.bin_name }}" README.md
 
-      - name: Package release archive (zip)
+      - name: Package auto-updater archive (zip)
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
@@ -91,11 +105,46 @@ jobs:
           Copy-Item "README.md" -Destination dist/stage/
           Compress-Archive -Path "dist/stage/${{ matrix.bin_name }}", "dist/stage/README.md" -DestinationPath "dist/${{ matrix.asset_name }}" -Force
 
-      - name: Upload release archive artifact
+      - name: Build macOS Installer Wizard (.pkg)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          chmod +x scripts/packaging/build_macos_pkg.sh
+          ./scripts/packaging/build_macos_pkg.sh \
+            "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" \
+            "${RELEASE_VERSION}" \
+            "dist/${{ matrix.installer_name }}"
+
+      - name: Build Linux Installer Wizard (.run)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          chmod +x scripts/packaging/build_linux_run.sh
+          ./scripts/packaging/build_linux_run.sh \
+            "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" \
+            "${RELEASE_VERSION}" \
+            "dist/${{ matrix.installer_name }}"
+
+      - name: Build Windows Installer Wizard (Inno Setup .exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          $bin = (Resolve-Path "target\${{ matrix.target }}\release\${{ matrix.bin_name }}").Path
+          $out = (Resolve-Path "dist").Path
+          & $iscc "/DAppVersion=$env:RELEASE_VERSION" "/DBinPath=$bin" "/DOutDir=$out" scripts\packaging\windows_installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset_name }}
-          path: dist/${{ matrix.asset_name }}
+          name: ${{ matrix.name }}-artifacts
+          path: |
+            dist/${{ matrix.asset_name }}
+            dist/${{ matrix.installer_name }}
           if-no-files-found: error
 
   release:
