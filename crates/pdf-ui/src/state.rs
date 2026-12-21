@@ -157,6 +157,7 @@ pub enum ModalKind {
     Watermark,
     BatesNumbering,
     ExportImages,
+    FirstRunSetup,
 }
 
 /// Undo/redo snapshot (stores serialized PDF bytes + description).
@@ -403,6 +404,8 @@ pub struct ModalFormState {
     pub bates_start_text: String,
     pub bates_digits: usize,
     pub bates_position: &'static str,
+    pub setup_install_cli: bool,
+    pub setup_install_explorer: bool,
 }
 
 /// One row of the merge queue: an open tab's in-memory bytes and/or a file on disk.
@@ -433,6 +436,8 @@ pub enum ModalFlag {
     NukeRestoreUnsigned,
     NukePreserveSigned,
     SignVisible,
+    SetupInstallCli,
+    SetupInstallExplorer,
 }
 
 impl Default for ModalFormState {
@@ -466,6 +471,8 @@ impl Default for ModalFormState {
             bates_start_text: "1".to_string(),
             bates_digits: 6,
             bates_position: "bottom-right",
+            setup_install_cli: true,
+            setup_install_explorer: true,
         }
     }
 }
@@ -601,6 +608,8 @@ pub enum UiAction {
     CheckForUpdates,
     /// Activate a read-only / DocMDP lock on the active PDF (reversible via Strip Locks or Undo).
     LockDocument,
+    /// Apply the user's First-Run Setup selections (CLI & system file explorer integration).
+    ExecuteFirstRunSetup,
 }
 
 /// Option popup anchored under a dropdown / list box field.

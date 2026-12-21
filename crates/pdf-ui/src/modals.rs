@@ -1003,7 +1003,61 @@ pub fn render_active_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -
         ModalKind::Watermark => render_watermark_modal(state, dispatch),
         ModalKind::BatesNumbering => render_bates_modal(state, dispatch),
         ModalKind::ExportImages => render_export_images_modal(state, dispatch),
+        ModalKind::FirstRunSetup => render_first_run_setup_modal(state, dispatch),
     }
+}
+
+fn render_first_run_setup_modal(state: &WorkspaceState, dispatch: ActionDispatcher) -> AnyElement {
+    let theme = state.theme;
+    let f = &state.modal_form;
+
+    let options = stack(
+        vec![
+            checkbox(
+                "setup-install-cli",
+                "Install `adobesucks` CLI onto PATH (de-adobe, nuke, merge, strip, split)",
+                f.setup_install_cli,
+                UiAction::ToggleModalFlag(ModalFlag::SetupInstallCli),
+                theme,
+                dispatch.clone(),
+            ),
+            checkbox(
+                "setup-install-explorer",
+                "Add PDF right-click actions in File Explorer / Finder (Open, Merge, Nuke, Remove Locks — auto-converts Adobe XFA)",
+                f.setup_install_explorer,
+                UiAction::ToggleModalFlag(ModalFlag::SetupInstallExplorer),
+                theme,
+                dispatch.clone(),
+            ),
+        ],
+        8.0,
+    );
+
+    let note = div()
+        .text_xs()
+        .text_color(theme.text_muted)
+        .child("You can change these anytime from the Command Palette (⌘K → Setup CLI & File Explorer).");
+
+    let primary_label = if f.setup_install_cli || f.setup_install_explorer {
+        "Apply Setup"
+    } else {
+        "Continue Without Installing"
+    };
+
+    modal_shell(
+        "first-run-setup",
+        500.0,
+        "Welcome to adobesucks",
+        Some("Choose optional system integrations to install right now:".to_string()),
+        vec![options, note.into_any_element()],
+        Primary {
+            label: primary_label,
+            action: UiAction::ExecuteFirstRunSetup,
+            enabled: true,
+        },
+        state,
+        dispatch,
+    )
 }
 
 /// Render the fixed bottom-right stack of transient toast notifications.

@@ -12,6 +12,7 @@ pub mod overlays;
 pub mod palette;
 pub mod panel_ui;
 pub mod platform;
+pub mod setup;
 pub mod sidebar;
 pub mod state;
 pub mod theme;
@@ -234,6 +235,16 @@ impl AdobeSucksApp {
         }
         this.prerender_active(cx);
         this.debug_modal_from_env(cx);
+
+        // Show first-run setup popup on first normal launch so the user can choose
+        // whether to install the CLI and system file explorer right-click PDF options.
+        if this.state.active_modal == ModalKind::None
+            && !this.launch_opts.background
+            && this.launch_opts.screenshot_path.is_none()
+            && setup::is_first_run()
+        {
+            this.state.active_modal = ModalKind::FirstRunSetup;
+        }
 
         // Automatically scan for and install updates in the background on normal launches.
         if !cfg!(test)
@@ -982,7 +993,40 @@ impl AdobeSucksApp {
                     );
                 }
             }
+            UiAction::ExecuteFirstRunSetup => {
+                let install_cli = self.state.modal_form.setup_install_cli;
+                let install_explorer = self.state.modal_form.setup_install_explorer;
+                self.state.active_modal = ModalKind::None;
+                self.state.text_focus = None;
+
+                if !install_cli && !install_explorer {
+                    setup::mark_setup_completed();
+                    self.toast(
+                        ToastKind::Info,
+                        "Setup skipped",
+                        Some("You can run setup anytime via ⌘K → Setup CLI & File Explorer.".into()),
+                        cx,
+                    );
+                } else {
+                    match setup::run_setup_actions(install_cli, install_explorer) {
+                        Ok(done) => {
+                            self.toast(
+                                ToastKind::Success,
+                                "Setup complete",
+                                Some(done.join(" · ")),
+                                cx,
+                            );
+                        }
+                        Err(err) => {
+                            self.toast(ToastKind::Error, "Setup failed", Some(err), cx);
+                        }
+                    }
+                }
+            }
             UiAction::CloseModal => {
+                if self.state.active_modal == ModalKind::FirstRunSetup {
+                    setup::mark_setup_completed();
+                }
                 self.state.active_modal = ModalKind::None;
                 self.state.text_focus = None;
             }

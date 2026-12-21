@@ -97,6 +97,7 @@ impl AdobeSucksApp {
             "watermark" => ModalKind::Watermark,
             "bates" => ModalKind::BatesNumbering,
             "export" => ModalKind::ExportImages,
+            "setup" => ModalKind::FirstRunSetup,
             _ => return,
         };
         self.open_modal(kind, cx);
@@ -120,6 +121,8 @@ impl AdobeSucksApp {
                 ModalFlag::NukeRestoreUnsigned => f.nuke_opts.restore_unsigned_signatures ^= true,
                 ModalFlag::NukePreserveSigned => f.nuke_opts.preserve_signed_signatures ^= true,
                 ModalFlag::SignVisible => f.sign_visible ^= true,
+                ModalFlag::SetupInstallCli => f.setup_install_cli ^= true,
+                ModalFlag::SetupInstallExplorer => f.setup_install_explorer ^= true,
             },
             UiAction::SelectCertificate(i) => {
                 if i < f.discovered_certs.len() {

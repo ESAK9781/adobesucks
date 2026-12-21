@@ -224,6 +224,12 @@ pub static COMMANDS: &[CommandItem] = &[
         keywords: "update upgrade version release github self-update",
     },
     CommandItem {
+        id: "app.setup_integrations",
+        title: "Setup CLI & File Explorer…",
+        category: "Help",
+        keywords: "install cli finder explorer context menu quick actions setup",
+    },
+    CommandItem {
         id: "security.lock",
         title: "Lock PDF (Read-Only)",
         category: "Security",
@@ -428,6 +434,7 @@ pub fn action_for_command(id: &str, state: &WorkspaceState) -> UiAction {
         "view.toggle_inspector" => UiAction::ToggleRightInspector,
         "view.shortcuts" => UiAction::OpenModal(ModalKind::ShortcutsHelp),
         "app.check_updates" => UiAction::CheckForUpdates,
+        "app.setup_integrations" => UiAction::OpenModal(ModalKind::FirstRunSetup),
         "security.lock" => UiAction::LockDocument,
         "fixture.form" => UiAction::NewSampleDocument("form".to_string()),
         "fixture.locked" => UiAction::NewSampleDocument("locked".to_string()),
