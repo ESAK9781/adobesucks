@@ -142,9 +142,11 @@ PLIST
 echo "==> Ad-hoc signing ${APP_BUNDLE}..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 
-echo "==> Registering with macOS LaunchServices..."
-LSREGISTER="/System/Library/Frameworks/CoreServices/Frameworks/LaunchServices.framework/Support/lsregister"
-"$LSREGISTER" -f "$APP_BUNDLE"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$LSREGISTER" ]]; then
+  echo "==> Registering with macOS LaunchServices..."
+  "$LSREGISTER" -f "$APP_BUNDLE" || true
+fi
 
 echo "==> Installing \`${APP_NAME}\` CLI onto PATH..."
 "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}" install-cli
