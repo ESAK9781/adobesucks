@@ -21,14 +21,14 @@ jobs:
             os: macos-latest
             target: aarch64-apple-darwin
             asset_name: adobesucks-macos-arm64.tar.gz
-            installer_name: adobesucks-macos-arm64.pkg
+            installer_name: adobesucks-macos-arm64.dmg
             bin_name: adobesucks
             archive: tar.gz
           - name: macos-x86_64
             os: macos-latest
             target: x86_64-apple-darwin
             asset_name: adobesucks-macos-x86_64.tar.gz
-            installer_name: adobesucks-macos-x86_64.pkg
+            installer_name: adobesucks-macos-x86_64.dmg
             bin_name: adobesucks
             archive: tar.gz
           - name: linux-x86_64
@@ -105,20 +105,15 @@ jobs:
           Copy-Item "README.md" -Destination dist/stage/
           Compress-Archive -Path "dist/stage/${{ matrix.bin_name }}", "dist/stage/README.md" -DestinationPath "dist/${{ matrix.asset_name }}" -Force
 
-      - name: Build macOS Installer Wizard (.pkg)
+      - name: Build macOS Disk Image (.dmg)
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          chmod +x scripts/packaging/build_macos_pkg.sh
-          PKG_ARCH="arm64"
-          if [[ "${{ matrix.target }}" == x86_64-* ]]; then
-            PKG_ARCH="x86_64"
-          fi
-          ./scripts/packaging/build_macos_pkg.sh \
+          chmod +x scripts/packaging/build_macos_dmg.sh
+          ./scripts/packaging/build_macos_dmg.sh \
             "target/${{ matrix.target }}/release/${{ matrix.bin_name }}" \
             "${RELEASE_VERSION}" \
-            "dist/${{ matrix.installer_name }}" \
-            "${PKG_ARCH}"
+            "dist/${{ matrix.installer_name }}"
 
       - name: Build Linux Installer Wizard (.run)
         if: runner.os == 'Linux'
